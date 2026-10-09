@@ -159,7 +159,10 @@ class SATests(unittest.TestCase):
             event=server.history('Demo')[0]
             self.assertEqual(event['speaker'],'Intake')
             self.assertIn('Channa says this is the rehab facility.',event['body']['text'])
-            self.assertEqual(server.intake_data('Demo')['questions'][0]['status'],'approved')
+            data=server.intake_data('Demo')
+            self.assertEqual(data['questions'],[])
+            self.assertEqual(data['waiting_count'],0)
+            self.assertEqual(data['resolved_count'],1)
 
     def test_intake_accepts_ollama_provisional_interpretation_and_string_questions(self):
         (self.base/'no-question.txt').write_text('A facility record dated 2024-03-02.\n')

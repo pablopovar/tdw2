@@ -10,13 +10,14 @@ appears by folder name and cannot be uploaded to or reprocessed by this app.
 
 1. Create a case; the model starts onboarding with foundational questions.
 2. Upload documents and click Process documents.
-3. Open “Document intake and questions” in a separate tab. Review one processed
-   document at a time; the intake participant records a short map and may ask up
-   to two focused questions. Long documents are limited to the first 24,000
-   characters for this PoC, and the intake page marks that limit.
-4. Answer a question or approve the model proposal to add it to the main chat
-   and user-approved case context. Skipped questions remain in the intake page.
-   Use “Ask intake model to reconsider” after other documents are mapped.
+3. The Mapping participant reviews processed documents automatically in the
+   background and records a short map. Open “Document intake and questions” to
+   see only unresolved questions that need user judgment. Long documents are
+   limited to the first 24,000 characters for this PoC.
+4. Answer a question or approve the model proposal to remove it from the queue,
+   add it to the main chat, and include it in user-approved case context.
+   Deferred questions remain in the queue. Use “Ask Mapping to reconsider” after
+   other documents are mapped.
 5. Use the main group chat and SA actions for the investigation as before.
 
 The model can request one action per turn. It cannot run shell commands or access
@@ -46,7 +47,11 @@ read-only plain-text view in a new browser tab. SA results and the case document
 inventory both display these links. The old filename-based `/file` URL redirects
 to the permanent link.
 
-The intake page is separate from the main feed. Model-created answers remain proposals until a user approves them. Only approved answers appear in the group chat and are included as user context in later model requests. Intake summaries and interpretations are model work products, not verified findings.
+The intake page is a separate exception queue. It does not expose the document
+mapping workflow. Model-created answers remain proposals until a user approves
+them. Only approved answers appear in the group chat and are included as user
+context in later model requests. Intake summaries and interpretations are model
+work products, not verified findings.
 
 The model-message and direct-SA forms each have collapsible prompt history,
 seeded from the existing transcript and limited to the latest ten submissions

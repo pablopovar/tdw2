@@ -23,6 +23,9 @@ STAGES = ['003100-process-incoming.sh','003200-normalize-records.sh','003300-ext
           '003400-concatenate-text.sh','004000-build-retrieval-index.sh']
 LOCKS = {}
 LOCKS_LOCK = threading.Lock()
+MAPPING_CASES = set()
+MAPPING_STATE = {}
+MAPPING_LOCK = threading.Lock()
 INTAKE_SCHEMA = {'type':'object','properties':{
     'document_type':{'type':'string'},'summary':{'type':'string'},'interpretation':{'type':'string'},
     'questions':{'type':'array','items':{'type':'object','properties':{
@@ -214,8 +217,64 @@ def intake_data(case):
         docs=[dict(r) for r in c.execute('SELECT * FROM intake_documents WHERE case_name=? ORDER BY id',(case,))]
         questions=[dict(r) for r in c.execute('''SELECT q.*,d.file,d.document_id AS source_document_id
             FROM intake_questions q JOIN intake_documents d ON d.id=q.document_id
-            WHERE q.case_name=? ORDER BY q.id DESC''',(case,))]
-    return {'documents':docs,'questions':questions,'model':INTAKE_MODEL,'searchable_count':len(files(case))}
+            WHERE q.case_name=? AND q.status!='approved' ORDER BY q.id DESC''',(case,))]
+        resolved=c.execute("SELECT COUNT(*) FROM intake_questions WHERE case_name=? AND status='approved'",(case,)).fetchone()[0]
+    for question in questions:
+        for field in ('proposed_answer','evidence'):
+            if question[field].strip().lower() in {'none','null'}:
+                question[field]=''
+    searchable=len(files(case))
+    return {'documents':docs,'questions':questions,'model':INTAKE_MODEL,'searchable_count':searchable,
+            'processed_count':len(docs),'waiting_count':len(questions),'resolved_count':resolved,
+            'mapping':mapping_status(case)}
+
+
+def mapping_status(case):
+    with MAPPING_LOCK:
+        return dict(MAPPING_STATE.get(case, {'state':'idle','detail':''}))
+
+
+def set_mapping_status(case, state, detail=''):
+    with MAPPING_LOCK:
+        MAPPING_STATE[case]={'state':state,'detail':detail}
+
+
+def run_mapping(case):
+    """Map every unreviewed processed document without blocking chat or the intake page."""
+    try:
+        while True:
+            result=analyze_next_document(case)
+            if result.get('done'):
+                set_mapping_status(case,'complete',result.get('message','Document mapping complete.'))
+                return
+            with connect() as c:
+                processed=c.execute('SELECT COUNT(*) FROM intake_documents WHERE case_name=?',(case,)).fetchone()[0]
+            set_mapping_status(case,'mapping',f"Mapped {processed} of {len(files(case))} documents.")
+    except Exception as exc:
+        set_mapping_status(case,'error',str(exc))
+    finally:
+        with MAPPING_LOCK:
+            MAPPING_CASES.discard(case)
+
+
+def start_mapping(case):
+    """Start one background mapping worker for a case, if there is work to do."""
+    searchable=len(files(case))
+    with connect() as c:
+        processed=c.execute('SELECT COUNT(*) FROM intake_documents WHERE case_name=?',(case,)).fetchone()[0]
+    if not searchable:
+        set_mapping_status(case,'idle','No searchable documents yet.')
+        return False
+    if processed>=searchable:
+        set_mapping_status(case,'complete','Document mapping complete.')
+        return False
+    with MAPPING_LOCK:
+        if case in MAPPING_CASES or MAPPING_STATE.get(case,{}).get('state')=='error':
+            return False
+        MAPPING_CASES.add(case)
+        MAPPING_STATE[case]={'state':'mapping','detail':f'Mapped {processed} of {searchable} documents.'}
+    threading.Thread(target=run_mapping,args=(case,),daemon=True).start()
+    return True
 
 
 def analyze_next_document(case):
@@ -289,8 +348,10 @@ def analyze_next_document(case):
                 question=q;proposal='';evidence=''
             elif isinstance(q,dict):
                 question=q.get('question',q.get('clarifying_question',q.get('prompt','')))
-                proposal=str(q.get('proposed_answer',q.get('answer','')))[:4000]
-                evidence=str(q.get('evidence',q.get('citation','')))[:2000]
+                raw_proposal=q.get('proposed_answer',q.get('answer',''))
+                raw_evidence=q.get('evidence',q.get('citation',''))
+                proposal=raw_proposal[:4000] if isinstance(raw_proposal,str) else ''
+                evidence=raw_evidence[:2000] if isinstance(raw_evidence,str) else ''
             else: continue
             if not isinstance(question,str) or not question.strip(): continue
             accepted_questions+=1
@@ -453,7 +514,8 @@ def process(case):
                           'warnings':warnings[:100], 'warning_count':len(warnings)})
     if onboarding_stage(case):
         set_onboarding_stage(case, 'documents')
-        append(case,'System',{'text':'Documents are processed. The separate Intake participant is ready in the Document intake page; review records one at a time there.'})
+        append(case,'System',{'text':'Documents are processed. The Mapping participant is reviewing them in the background. Any unresolved questions will appear in the intake queue.'})
+    start_mapping(case)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -499,6 +561,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header('Cache-Control','no-store');self.end_headers();return
             if url.path=='/api/chat':
                 indexed=files(case)
+                start_mapping(case)
                 permalink_map=sync_permalinks(case)
                 documents=[{'file':p.relative_to(corpus(case)).as_posix(),
                             **document_ref(case,p.relative_to(corpus(case)).as_posix(),permalink_map),
@@ -511,6 +574,7 @@ class Handler(BaseHTTPRequestHandler):
                 p=path/'05_debug/poc-processing.log'
                 self.send_json({'log':p.read_text(errors='replace')[-20000:] if p.exists() else ''});return
             if url.path=='/api/intake':
+                start_mapping(case)
                 self.send_json(intake_data(case));return
             self.send_json({'error':'Not found'},404)
         except Exception as exc:
