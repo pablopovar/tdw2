@@ -161,7 +161,7 @@ class SATests(unittest.TestCase):
             self.assertIn('Channa says this is the rehab facility.',event['body']['text'])
             self.assertEqual(server.intake_data('Demo')['questions'][0]['status'],'approved')
 
-    def test_intake_saves_map_when_model_omits_empty_question_list(self):
+    def test_intake_accepts_ollama_provisional_interpretation_and_string_questions(self):
         (self.base/'no-question.txt').write_text('A facility record dated 2024-03-02.\n')
         db=self.root/'intake-no-questions.sqlite'
         class Response:
@@ -169,14 +169,16 @@ class SATests(unittest.TestCase):
             def __exit__(self,*args):pass
             def read(self):return json.dumps({'message':{'content':json.dumps({
                 'type':'facility record','description':'Record dated 2024-03-02 [no-question.txt:L1-L1].',
-                'case_interpretation':'Relevance is not yet clear.'})}}).encode()
+                'provisional_case_interpretation':'Relevance is not yet clear.',
+                'questions':['Which facility does this refer to?']})}}).encode()
         with patch.object(server,'DB',db),patch.object(server,'urlopen',lambda *a,**k:Response()):
             with server.connect() as c:
                 c.execute('CREATE TABLE intake_documents(id INTEGER PRIMARY KEY,case_name TEXT,file TEXT,document_id TEXT,document_type TEXT,summary TEXT,interpretation TEXT,reviewed_chars INTEGER,source_truncated INTEGER,created REAL,UNIQUE(case_name,file))')
                 c.execute("CREATE TABLE intake_questions(id INTEGER PRIMARY KEY,case_name TEXT,document_id INTEGER,question TEXT,proposed_answer TEXT,evidence TEXT,answer TEXT DEFAULT '',status TEXT DEFAULT 'pending',created REAL,updated REAL)")
             result=server.analyze_next_document('Demo')
-            self.assertEqual(result['questions_created'],0)
+            self.assertEqual(result['questions_created'],1)
             self.assertEqual(server.intake_data('Demo')['documents'][0]['document_type'],'facility record')
+            self.assertEqual(server.intake_data('Demo')['questions'][0]['question'],'Which facility does this refer to?')
 
 
 if __name__=='__main__':unittest.main()

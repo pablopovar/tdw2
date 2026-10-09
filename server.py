@@ -235,6 +235,8 @@ def analyze_next_document(case):
     numbered='\n'.join(f'{n}: {line}' for n,line in enumerate(reviewed.splitlines(),1))
     approved=approved_intake_context(case) or '(No user-approved intake context yet.)'
     prompt=("You are the separate TDW document-intake participant. Inspect only the supplied processed text. "
+        "Return a JSON object using exactly these keys: document_type, summary, interpretation, questions. "
+        "Each question may be a string or an object with question, proposed_answer, and evidence. "
         "Return a concise document type, source-grounded summary, and provisional case interpretation. "
         "Ask zero, one, or two focused questions only when the user's answer could change document classification, "
         "meaning, relevance, or a case interpretation. Do not ask generic questions. You may propose an answer "
@@ -245,10 +247,16 @@ def analyze_next_document(case):
         f"PROCESSED TEXT{' (TRUNCATED TO FIRST 24000 CHARACTERS)' if truncated else ''}:\n{numbered}")
     payload={'model':INTAKE_MODEL,'messages':[{'role':'system','content':'Return only the requested JSON. Never invent facts or citations.'},
                 {'role':'user','content':prompt}], 'stream':False,'format':INTAKE_SCHEMA,'options':{'temperature':0}}
-    request=Request(OLLAMA+'/api/chat',data=json.dumps(payload).encode(),headers={'Content-Type':'application/json'})
-    with urlopen(request,timeout=180) as response: result=json.load(response)
-    try: answer=json.loads(result.get('message',{}).get('content',''))
-    except (ValueError,TypeError): raise ValueError('Intake model returned invalid JSON; no review was saved.')
+    answer=None
+    for attempt in range(2):
+        request=Request(OLLAMA+'/api/chat',data=json.dumps(payload).encode(),headers={'Content-Type':'application/json'})
+        with urlopen(request,timeout=180) as response: result=json.load(response)
+        raw_answer=result.get('message',{}).get('content','')
+        try: answer=json.loads(raw_answer)
+        except (ValueError,TypeError): answer=None
+        if isinstance(answer,dict): break
+    if answer is None:
+        raise ValueError('Intake model returned no usable JSON after one retry; no review was saved. Try again or choose a different intake model.')
     if not isinstance(answer,dict):
         raise ValueError('Intake model returned a non-object review; no review was saved. Try the review again.')
     # Some Ollama models omit an empty optional question list despite the JSON
@@ -259,7 +267,7 @@ def analyze_next_document(case):
     answer['questions']=questions
     aliases={'document_type':('document_type','type','category'),
              'summary':('summary','description','document_summary'),
-             'interpretation':('interpretation','case_interpretation','relevance')}
+             'interpretation':('interpretation','provisional_case_interpretation','case_interpretation','relevance')}
     missing=[]
     for field,names in aliases.items():
         value=next((answer.get(k) for k in names if isinstance(answer.get(k),str) and answer.get(k).strip()),None)
@@ -277,12 +285,17 @@ def analyze_next_document(case):
         doc_id=cur.lastrowid
         accepted_questions=0
         for q in answer['questions'][:2]:
-            if not isinstance(q,dict): continue
-            question=q.get('question',q.get('clarifying_question',q.get('prompt','')))
+            if isinstance(q,str):
+                question=q;proposal='';evidence=''
+            elif isinstance(q,dict):
+                question=q.get('question',q.get('clarifying_question',q.get('prompt','')))
+                proposal=str(q.get('proposed_answer',q.get('answer','')))[:4000]
+                evidence=str(q.get('evidence',q.get('citation','')))[:2000]
+            else: continue
             if not isinstance(question,str) or not question.strip(): continue
             accepted_questions+=1
             c.execute('''INSERT INTO intake_questions(case_name,document_id,question,proposed_answer,evidence,created,updated)
-                VALUES(?,?,?,?,?,?,?)''',(case,doc_id,question[:2000],str(q.get('proposed_answer',q.get('answer','')))[:4000],str(q.get('evidence',q.get('citation','')))[:2000],now,now))
+                VALUES(?,?,?,?,?,?,?)''',(case,doc_id,question[:2000],proposal,evidence,now,now))
     return {'done':False,'file':name,'document_id':ref['document_id'],'document_type':answer['document_type'],
             'summary':answer['summary'],'interpretation':answer['interpretation'],'questions_created':accepted_questions,'source_truncated':truncated}
 
