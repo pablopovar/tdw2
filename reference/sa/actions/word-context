@@ -1,0 +1,4 @@
+This action takes a list of files and a keyword and prints N lines before and after for each occurrence.
+
+  -B, --before-context=NUM  print NUM lines of leading context
+  -A, --after-context=NUM   print NUM lines of trailing context

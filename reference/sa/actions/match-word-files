@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -ne 2 ]]; then
+    printf 'Usage: %s TXT_DIRECTORY SEARCH_TEXT\n' "$(basename "$0")" >&2
+    exit 2
+fi
+
+if [[ ! -d "$1" ]]; then
+    printf 'match-word-files: directory not found: %s\n' "$1" >&2
+    exit 3
+fi
+
+find "$1" \
+    -maxdepth 1 \
+    -type f \
+    -name '*.txt' \
+    -print0 |
+while IFS= read -r -d '' file; do
+    count=$(
+        {
+            grep -ioF -- "$2" "$file" || true
+        } |
+        wc -l
+    )
+
+    if (( count > 0 )); then
+        printf '%s\t%s\n' \
+            "$count" \
+            "$(basename -- "$file")"
+    fi
+done |
+sort -k1,1nr -k2,2f |
+awk -F '\t' '
+    $1 == 1 {
+        printf "%s: 1 occurrence\n", $2
+        next
+    }
+
+    {
+        printf "%s: %s occurrences\n", $2, $1
+    }
+'
