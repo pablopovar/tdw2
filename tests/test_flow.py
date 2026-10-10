@@ -180,7 +180,7 @@ class ProtocolTests(unittest.TestCase):
         member_dir.mkdir()
         member = json.loads((ROOT / 'ai-staff' / 'detective.json').read_text())
         member.update(id='observer', display_name='Observer', events=['sa.result'],
-                      request_events=[], can_request_actions=False, permitted_requests=[])
+                      request_events=[], action_delivery={}, can_request_actions=False, permitted_requests=[])
         (member_dir / 'observer.json').write_text(json.dumps(member))
         code = '''
 import json
@@ -211,6 +211,39 @@ print('discovered')
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('discovered', result.stdout)
+
+    def test_member_request_delivery_is_structured_and_linked(self):
+        code = '''
+from unittest.mock import patch
+import chat_members
+member = dict(chat_members.MEMBERS['detective'])
+member['events'] = ['user.message', 'sa.result']
+member['request_events'] = ['user.message', 'sa.result']
+member['action_delivery'] = {'user.message':'automatic', 'sa.result':'one_click'}
+chat_members.MEMBERS = {'detective': member}
+turns=[]; replies=[]
+def append(case,speaker,body):
+    turns.append((speaker,body)); return len(turns)
+def reply(case,request,causation_id=None,requested_by_message_id=None):
+    replies.append((request,causation_id,requested_by_message_id)); return {'status':'ok'}
+with patch.object(chat_members, 'invoke', return_value={'text':'I will search.', 'action':'find', 'args':{'text':'fall'}}):
+    chat_members.dispatch('Demo','user.message',lambda case:[],append,reply)
+assert turns[0][1]['request'] == {'action':'find','args':{'text':'fall'}}
+assert turns[0][1]['request_delivery'] == 'automatic'
+assert turns[0][1]['request_status'] == 'dispatched'
+assert replies[0][2] == 1
+turns.clear(); replies.clear()
+with patch.object(chat_members, 'invoke', return_value={'text':'Review these next.', 'action':'find', 'args':{'text':'hip'}}):
+    chat_members.dispatch('Demo','sa.result',lambda case:[],append,reply)
+assert turns[0][1]['request_delivery'] == 'one_click'
+assert turns[0][1]['request_status'] == 'pending_user'
+assert not replies
+print('linked')
+'''
+        result = subprocess.run(['python3', '-c', code], cwd=ROOT, env=self.env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('linked', result.stdout)
 
 
 if __name__ == '__main__':

@@ -85,12 +85,18 @@ def dispatch(case, event_type, history, append, sa_reply, causation_id=None, dep
         action = answer['action'] if allow_action else ''
         request = {'action': action, 'args': answer['args']} if action else None
         body = {'text': answer['text'], 'member_id': member['id'], 'causation_id': causation_id}
-        if request: body['request'] = request
-        append(case, member['display_name'], body)
+        delivery = member['action_delivery'][event_type] if request else None
+        if request:
+            body['request'] = request
+            body['request_delivery'] = delivery
+            body['request_status'] = 'pending_user' if delivery == 'one_click' else 'dispatched'
+        message_id = append(case, member['display_name'], body)
         if request:
             if action not in member['permitted_requests'] or action not in public_actions():
                 append(case, CONFIG['chat']['system_speaker'], {'text': f'{member["display_name"]} requested an unavailable SA action.'})
                 continue
-            result = sa_reply(case, request, causation_id)
+            if delivery != 'automatic':
+                continue
+            result = sa_reply(case, request, causation_id, message_id)
             if result.get('status') == 'ok' and contracts()[action].get('notify_members'):
                 dispatch(case, 'sa.result', history, append, sa_reply, causation_id, depth+1)

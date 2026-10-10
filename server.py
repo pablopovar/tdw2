@@ -67,8 +67,9 @@ with connect() as c:
 
 def append(case, speaker, body):
     with connect() as c:
-        c.execute('INSERT INTO messages(case_name,speaker,body,created) VALUES(?,?,?,?)',
-                  (case,speaker,json.dumps(body,ensure_ascii=False),time.time()))
+        cursor = c.execute('INSERT INTO messages(case_name,speaker,body,created) VALUES(?,?,?,?)',
+                           (case,speaker,json.dumps(body,ensure_ascii=False),time.time()))
+    return cursor.lastrowid
 
 
 def history(case):
@@ -253,7 +254,7 @@ def model_reply(case, allow_action=True):
     dispatch_members(case, event, history, append, sa_reply)
 
 
-def sa_reply(case,request,causation_id=None):
+def sa_reply(case,request,causation_id=None,requested_by_message_id=None):
     try:
         result = sa_execute(case,request)
     except Exception as exc:
@@ -261,7 +262,40 @@ def sa_reply(case,request,causation_id=None):
                   'case':case,'action':request.get('action') if isinstance(request,dict) else None,
                   'request':request,'error':str(exc)}
     if causation_id: result['causation_id'] = causation_id
+    if requested_by_message_id is not None:
+        result['requested_by_message_id'] = requested_by_message_id
     append(case,CONFIG['chat']['sa_speaker'],result)
+    return result
+
+
+def run_member_request(case, message_id):
+    """Run one human-clicked, structured request created by an AI member."""
+    if type(message_id) is not int or message_id < 1:
+        raise ValueError('Choose a valid proposed SA request.')
+    with connect() as c:
+        row = c.execute('SELECT speaker,body FROM messages WHERE id=? AND case_name=?',
+                        (message_id,case)).fetchone()
+        if not row:
+            raise ValueError('The proposed SA request was not found in this case.')
+        body = json.loads(row['body'])
+        request = body.get('request')
+        if (not body.get('member_id') or body.get('request_delivery') != 'one_click' or
+            body.get('request_status') != 'pending_user' or not isinstance(request,dict) or
+            request.get('action') not in public_actions() or not isinstance(request.get('args'),dict)):
+            raise ValueError('This proposed SA request is no longer available.')
+        body['request_status'] = 'running'
+        c.execute('UPDATE messages SET body=? WHERE id=? AND case_name=?',
+                  (json.dumps(body,ensure_ascii=False),message_id,case))
+    result = sa_reply(case,request,body.get('causation_id'),message_id)
+    with connect() as c:
+        row = c.execute('SELECT body FROM messages WHERE id=? AND case_name=?',(message_id,case)).fetchone()
+        if row:
+            body = json.loads(row['body'])
+            body['request_status'] = 'executed' if result.get('status') == 'ok' else 'failed'
+            c.execute('UPDATE messages SET body=? WHERE id=? AND case_name=?',
+                      (json.dumps(body,ensure_ascii=False),message_id,case))
+    if result.get('status') == 'ok' and sa_contracts()[request['action']].get('notify_members'):
+        model_reply(case,False)
     return result
 
 
@@ -433,12 +467,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(result);return
             if url.path=='/api/process':
                 background(case,lambda:process(case));self.send_json({'ok':True},202);return
-            if url.path not in ['/api/message','/api/action']:raise ValueError('Unknown endpoint.')
+            if url.path not in ['/api/message','/api/action','/api/member-request']:raise ValueError('Unknown endpoint.')
             if onboarding_stage(case)=='foundation':
                 raise ValueError(CASE_QUESTION)
             if status(case)['state'] in {'needs_processing','interrupted','error'} and not inventory['searchable_files'] and onboarding_stage(case)!='foundation':raise ValueError('Process documents before starting the investigation.')
             if status(case)['state']=='needs_processing':raise ValueError('Process newly uploaded documents first.')
-            if url.path=='/api/message':
+            if url.path=='/api/member-request':
+                message_id=body.get('message_id')
+                background(case,lambda:run_member_request(case,message_id))
+            elif url.path=='/api/message':
                 text=body.get('text','')
                 if not isinstance(text,str) or not text.strip() or len(text)>CONFIG['chat']['message_limit_chars']:raise ValueError('Enter a message within the configured limit.')
                 record_prompt(case,'message',text)

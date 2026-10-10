@@ -16,7 +16,7 @@ def load_members():
         required = {'id', 'display_name', 'enabled', 'runtime', 'model', 'temperature',
                     'context_chars', 'events', 'max_sa_actions_per_turn', 'can_request_actions', 'prompt',
                     'request_prompt', 'discussion_prompt', 'format_repair_prompt',
-                    'permitted_requests', 'context_policy', 'contracts_intro', 'request_events'}
+                    'permitted_requests', 'context_policy', 'contracts_intro', 'request_events', 'action_delivery'}
         if not isinstance(member, dict) or required - member.keys():
             raise RuntimeError(f'Incomplete chat member definition: {item}')
         if member['id'] != item.stem or not isinstance(member['display_name'], str) or not member['display_name']:
@@ -33,7 +33,10 @@ def load_members():
             raise RuntimeError(f'Invalid chat member settings: {item}')
         if (not isinstance(member['request_events'], list) or
             any(event not in member['events'] for event in member['request_events']) or
-            member['max_sa_actions_per_turn'] > 1):
+            member['max_sa_actions_per_turn'] > 1 or
+            not isinstance(member['action_delivery'], dict) or
+            set(member['action_delivery']) != set(member['request_events']) or
+            any(mode not in {'automatic', 'one_click'} for mode in member['action_delivery'].values())):
             raise RuntimeError(f'Invalid chat member request events or action limit: {item}')
         if (not isinstance(member['permitted_requests'], list) or
             not all(isinstance(name, str) and name for name in member['permitted_requests']) or
