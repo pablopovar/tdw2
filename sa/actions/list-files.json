@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "name": "list-files",
+  "visibility": "chat",
+  "description": "List indexed processed files with stable links.",
+  "args": {
+    "fields": {},
+    "optional": {
+      "offset": "integer",
+      "limit": "integer"
+    },
+    "defaults": {
+      "offset": 0,
+      "limit": 20
+    },
+    "example": {
+      "offset": 0,
+      "limit": 20
+    },
+    "bounds": {
+      "offset": {
+        "min": 0,
+        "max": 10000000
+      },
+      "limit": {
+        "min": 1,
+        "max": 100
+      }
+    }
+  },
+  "result": {
+    "total": "integer",
+    "records": "array"
+  },
+  "notify_members": true
+}

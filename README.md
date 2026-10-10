@@ -1,82 +1,81 @@
-# TDW — raw group chat PoC
+# The Determined Workbench
 
-Start with `PORT=3116 python3 server.py`, then open http://localhost:3116. Restart this command after a laptop reboot. If port 3116 is already in use, choose another `PORT` and open that port instead.
-Python standard library only. Processing requires bash, qpdf and pdftotext.
-Ollama must be running at localhost:11434 with gpt-oss:120b-cloud available.
-Override OLLAMA_BASE_URL, TDW_MODEL, TDW_INTAKE_MODEL, HOST or PORT through environment variables.
-The separate intake participant uses TDW_INTAKE_MODEL (defaults to TDW_MODEL).
-Set TDW_EXISTING_CASE to an existing case folder to connect it read-only. It
-appears by folder name and cannot be uploaded to or reprocessed by this app.
+TDW is a local group conversation for a human investigator, configurable AI chat
+members, and Search Authority (SA). TDW keeps the shared feed, dispatches member
+events, and hands source-data work to SA. SA alone creates case storage, processes
+and indexes uploads, searches and reads processed text, and issues permanent
+document links. SA returns deterministic data; it does not interpret the case.
 
-1. Create a case; the model starts onboarding with foundational questions.
-2. Upload documents and click Process documents.
-3. The Mapping participant reviews processed documents automatically in the
-   background and records a short map. Open “Document intake and questions” to
-   see only unresolved questions that need user judgment. Long documents are
-   limited to the first 24,000 characters for this PoC.
-4. Answer a question or approve the model proposal to remove it from the queue,
-   add it to the main chat, and include it in user-approved case context.
-   Deferred questions remain in the queue. Use “Ask Mapping to reconsider” after
-   other documents are mapped.
-5. Use the main group chat and SA actions for the investigation as before.
+## Run
 
-The model can request one action per turn. It cannot run shell commands or access
-files independently. The model discusses the action's result and returns control
-to the user. SA messages persist in workspace/chat.sqlite; a model failure cannot
-erase them. Model prose is a working interpretation, not a verified finding.
+Edit [config/tdw.conf.json](config/tdw.conf.json), then run:
 
-Standalone SA: `python3 sa/engine.py CASE '{"action":"find","args":{"text":"CPR"}}'`
+```sh
+python3 server.py
+```
 
-Multi-term actions accept `terms` as an ordered list of literal strings:
-`find-any` returns documents with at least one term (OR); `find-sequence`
-returns documents where at least two terms appear in the supplied order, with
-any amount of text between them; `find-all` returns documents with every term
-in any order (AND). All are case-insensitive and return matching terms with
-line locations. For example, `[Mario, Luis, Rodriguez, Cobos, Silo]` in
-`find-sequence` matches a document with `Mario ... Rodriguez` or
-`Mario ... Silo`.
+Open the address set by `server.host` and `server.port` (currently
+`http://127.0.0.1:3116/`). The configuration is required; startup fails if it is
+missing or malformed. `TDW_CONFIG=/absolute/path/to/tdw.conf.json` selects an
+alternate *complete* configuration for disposable tests. Individual environment
+overrides for model, port, and case paths are not used. The configured Ollama
+service must provide the model declared by each enabled member; the initial
+Detective uses `gpt-oss:120b-cloud`.
 
-`read-file` prints one indexed processed text file verbatim (up to 1 MiB) in a
-single SA chat result. This output is not sent to the cloud model. Chat messages
-are individually collapsible; the latest message starts expanded.
-Each processed document gets a persistent case-scoped permalink such as
-`/cases/CASE/documents/ID`. The case keeps the URL-to-document registry outside
-the generated search index, so rebuilding the index preserves document links.
-The web app resolves the permalink to the actual processed file and serves a
-read-only plain-text view in a new browser tab. SA results and the case document
-inventory both display these links. The old filename-based `/file` URL redirects
-to the permanent link.
+Create a case, supply the one best-effort case description, upload files with
+optional human descriptions, then process. Upload and processing do not ask an
+AI member to read whole files. A human or member can request a bounded SA action
+in the shared feed. Actions return cited processed-text line ranges. A literal
+match is a search lead, not a verified event or conclusion. Full processed
+documents open read-only in separate tabs and do not enter model context.
 
-The intake page is a separate exception queue. It does not expose the document
-mapping workflow. Model-created answers remain proposals until a user approves
-them. Only approved answers appear in the group chat and are included as user
-context in later model requests. Intake summaries and interpretations are model
-work products, not verified findings.
+## Component contracts
 
-The model-message and direct-SA forms each have collapsible prompt history,
-seeded from the existing transcript and limited to the latest ten submissions
-for that case and form. Saved prompts are
-stored separately in `workspace/chat.sqlite`, shared across cases, and are not
-pruned with prompt history. The processed-document list is its own collapsible
-section and uses a responsive one- or two-column layout.
+Every `sa/actions/<name>.json` describes one action's arguments, defaults,
+bounds, result shape, and UI example. Its matching executable
+`sa/actions/<name>` reads a versioned JSON request from stdin and writes a
+versioned JSON result to stdout. An error uses the same envelope and exits
+nonzero. For example:
 
-Six scripts in scripts/ are unchanged copies from the supplied June 30 backup.
-reference/sa preserves that backup's SA directory, including its empty API/engine
-and word-context specification. sa/actions/match-word-files is the original sample.
-The new dispatcher implements list-files, find, find-any, find-sequence, find-all,
-word-context, read-range and invokes the original match-word-files sample. No claim is made that eight complete actions
-were present: the inspected standalone backup contains one implementation and one
-placeholder. Legacy room/cycle orchestration was not copied.
+```sh
+printf '%s\n' '{"version":1,"case":"Demo_3","args":{"terms":["fall","hip"],"max_gap_lines":1}}' | sa/actions/find-near
+```
 
-The inherited scripts skip DOC/DOCX extraction and do not OCR image-only PDFs.
-Processing warnings remain visible. Concatenated text coordinates are line numbers,
-not verified PDF page numbers. The wrapper archives generated processing/index
-directories before a rebuild to avoid the legacy normalizer duplicating PDF pages.
-Uploads and old generated data remain intact. Rebuilds consume additional disk.
+The generic SA dispatcher validates and invokes these executable contracts.
+The dashboard discovers chat-visible actions from the same contracts. Lifecycle
+actions for case creation, upload, processing, inventory, and document streaming
+are private to TDW's orchestration; an AI member cannot request them. SA's
+processing action runs the five existing stage scripts and preserves the prior
+generation if a stage fails.
 
-The full conversation is stored locally; model context is bounded to recent messages
-and per-message limits, explicitly marked when truncated. gpt-oss:120b-cloud sends
-that context to Ollama cloud. No model key is stored here. This is a local single-user
-PoC bound to loopback. The raw UI intentionally shows SA's structured output.
+Each `ai-staff/*.json` defines a member's identity, prompt, model, subscribed
+events, thread context policy, and permitted public SA requests. Add a valid
+file and restart to enable another member. The Detective is the initial member.
+SA is an independent system, displayed under its SA identity rather than
+configured as an AI member.
 
-Run tests: `python3 -m unittest discover -s tests -v`.
+The dashboard has case and documents at left, one collapsible group feed in
+the center, and message and SA controls at right. On narrow screens these stack.
+Saved prompts, search snapshots, review labels, source links, and progress remain
+available. Search coverage reports which indexed processed files were searched
+and which could not be searched. The permalink registry retains each processed
+file's ID across reprocessing; the legacy `/file?case=...&file=...` URL redirects
+to the permanent URL. Source coordinates are processed-text lines; original page
+numbers require separate verification.
+
+Existing chat, prompts, search snapshots, reviews, and legacy intake tables
+remain in their SQLite databases. The retired intake page redirects to the
+group feed; old intake turns remain visible but are excluded from new member
+context. The former whole-document SA chat action is unavailable. Read-only
+document tabs still expose the full processed text to the human.
+
+## Checks
+
+Run `python3 -m unittest discover -s tests -v`. The tests use disposable cases,
+compare standalone and TDW-invoked action results, regress whole-word
+`fall`/`hip` proximity, exercise the five-stage lifecycle and permalink
+stability, and verify temporary action and member discovery. See
+[AUDIT.md](AUDIT.md) for the migration inventory and
+[CHALLENGE_WORKFLOWS.md](CHALLENGE_WORKFLOWS.md) for the evidence challenges.
+The inherited extractor may skip DOC/DOCX or image-only PDFs; processing logs
+and coverage must be reviewed before claiming corpus completeness.

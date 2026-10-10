@@ -1,43 +1,22 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/usr/bin/env python3
+"""Count literal occurrences by top-level processed file, matching the original sample scope."""
+import re
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from sa.common import corpus, files, literal_text_arg, run_action
 
-if [[ $# -ne 2 ]]; then
-    printf 'Usage: %s TXT_DIRECTORY SEARCH_TEXT\n' "$(basename "$0")" >&2
-    exit 2
-fi
+def main(case, args):
+    text = literal_text_arg(args)
+    pattern = re.compile(re.escape(text), re.IGNORECASE)
+    counts = [(item.name, len(pattern.findall(item.read_text(encoding='utf-8', errors='replace'))))
+              for item in files(case) if item.parent == corpus(case)]
+    ordered = sorted(((name, count) for name, count in counts if count),
+                     key=lambda item: (-item[1], item[0].casefold()))
+    output = '\n'.join(f'{name}: {count} occurrence' + ('' if count == 1 else 's')
+                       for name, count in ordered)
+    return {'scope': 'Indexed top-level .txt files only; literal case-insensitive substring.',
+            'file_counts': [{'file': name, 'occurrences': count} for name, count in ordered],
+            'output': output, 'complete': True}
 
-if [[ ! -d "$1" ]]; then
-    printf 'match-word-files: directory not found: %s\n' "$1" >&2
-    exit 3
-fi
-
-find "$1" \
-    -maxdepth 1 \
-    -type f \
-    -name '*.txt' \
-    -print0 |
-while IFS= read -r -d '' file; do
-    count=$(
-        {
-            grep -ioF -- "$2" "$file" || true
-        } |
-        wc -l
-    )
-
-    if (( count > 0 )); then
-        printf '%s\t%s\n' \
-            "$count" \
-            "$(basename -- "$file")"
-    fi
-done |
-sort -k1,1nr -k2,2f |
-awk -F '\t' '
-    $1 == 1 {
-        printf "%s: 1 occurrence\n", $2
-        next
-    }
-
-    {
-        printf "%s: %s occurrences\n", $2, $1
-    }
-'
+if __name__ == '__main__': run_action(main)

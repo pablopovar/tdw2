@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from sa.common import CASES, EXISTING, case_path, files, processing_environment, run_action, sync_permalinks
+from tdw_config import CONFIG, ROOT
+
+def main(case, args):
+    base = case_path(case)
+    if EXISTING and base == EXISTING: raise ValueError('This existing case is read-only.')
+    generation = base / CONFIG['paths']['case_history'] / ('processing-' + uuid.uuid4().hex)
+    generation.mkdir(parents=True)
+    old_processing = base / CONFIG['paths']['case_processing']
+    old_index = base / CONFIG['paths']['case_index_dir']
+    archived = []
+    for old in (old_processing, old_index):
+        if old.exists():
+            old.rename(generation / old.name)
+            archived.append(old)
+    logpath = base / CONFIG['paths']['case_debug'] / CONFIG['sa']['processing_log_name']
+    env = processing_environment()
+    try:
+        with logpath.open('w') as log:
+            for stage in CONFIG['sa']['processing_stages']:
+                program = (ROOT / 'scripts' / stage).resolve()
+                if not program.is_relative_to((ROOT/'scripts').resolve()) or not program.is_file():
+                    raise ValueError(f'Configured processing stage is missing: {stage}')
+                proc = subprocess.run(['bash', str(program), case], cwd=ROOT, env=env,
+                                      stdout=log, stderr=subprocess.STDOUT)
+                if proc.returncode: raise ValueError(f'Processing stage {stage} failed; inspect processing log.')
+        sync_permalinks(case)
+    except Exception:
+        failed = generation / 'failed-attempt'
+        failed.mkdir()
+        for current in (old_processing, old_index):
+            if current.exists(): current.rename(failed / current.name)
+        for old in archived:
+            (generation / old.name).rename(old)
+        raise
+    warnings = []
+    for name in CONFIG['sa']['processing_warning_log_names']:
+        item = base / CONFIG['paths']['case_debug'] / name
+        if item.exists():
+            warnings.extend(line for line in item.read_text(errors='replace').splitlines()
+                            if any(word in line for word in CONFIG['sa']['processing_warning_markers']))
+    return {'searchable_files': len(files(case)), 'warnings': warnings[:CONFIG['sa']['processing_warning_limit']],
+            'warning_count': len(warnings), 'log_available': True}
+
+if __name__ == '__main__': run_action(main)

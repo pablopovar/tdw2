@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+import json
+import re
+import sqlite3
+import sys
+import time
+import uuid
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from sa.common import bounded, case_path, corpus, digest, files, run_action, search_connection, terms_arg
+from sa.action_lib.search_store import batch
+from tdw_config import CONFIG
+
+def main(case, args):
+    terms = terms_arg(args)
+    whole_word = args['whole_word']
+    if type(whole_word) is not bool: raise ValueError('whole_word must be boolean.')
+    before, after = bounded(args, 'before'), bounded(args, 'after')
+    limit = bounded(args, 'limit')
+    patterns = {term: re.compile((r'(?<!\w)' + re.escape(term) + r'(?!\w)') if whole_word else re.escape(term), re.IGNORECASE) for term in terms}
+    run_id = uuid.uuid4().hex
+    skipped, searched, found_files, seq = [], 0, 0, 0
+    available = files(case)
+    with search_connection() as db:
+        db.execute('BEGIN')
+        db.execute('INSERT INTO search_runs(run_id,case_name,terms,whole_word,before_lines,after_lines,created) VALUES(?,?,?,?,?,?,?)',
+                   (run_id, case, json.dumps(terms, ensure_ascii=False), int(whole_word), before, after, time.time()))
+        for item in available:
+            name = item.relative_to(corpus(case)).as_posix()
+            try: data = item.read_bytes()
+            except OSError as exc:
+                error = str(exc)[:CONFIG['sa']['error_preview_chars']]
+                skipped.append({'file': name, 'error': error})
+                db.execute('INSERT INTO search_files(run_id,file,status,error) VALUES(?,?,?,?)', (run_id, name, 'not searched', error))
+                continue
+            searched += 1
+            lines = data.decode('utf-8', errors='replace').splitlines(); sha = digest(data)
+            db.execute('INSERT INTO search_files(run_id,file,status,bytes,sha256) VALUES(?,?,?,?,?)',
+                       (run_id, name, 'searched', len(data), sha))
+            found = False
+            for number, line in enumerate(lines, 1):
+                matched = [term for term, pattern in patterns.items() if pattern.search(line)]
+                if not matched: continue
+                seq += 1
+                if seq > CONFIG['sa']['saved_search_hit_limit']: raise ValueError(f"Search exceeded {CONFIG['sa']['saved_search_hit_limit']} matching lines; narrow the terms.")
+                found = True
+                start, end = max(1, number-before), min(len(lines), number+after)
+                original = '\n'.join(lines[start-1:end]); passage = original[:CONFIG['sa']['saved_search_passage_chars']]
+                db.execute('''INSERT INTO search_hits
+                    (run_id,seq,file,match_line,start_line,end_line,matching_line,passage,matched_terms,sha256,text_truncated)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
+                    (run_id, seq, name, number, start, end, line[:CONFIG['sa']['match_line_chars']], passage,
+                     json.dumps(matched, ensure_ascii=False), sha, int(original != passage or len(line)>CONFIG['sa']['match_line_chars'])))
+            if found: found_files += 1
+        index = case_path(case) / CONFIG['paths']['case_index']
+        if index.exists():
+            with sqlite3.connect(index.as_uri() + '?mode=ro', uri=True) as db_index:
+                indexed = {row[0] for row in db_index.execute('SELECT source_path FROM documents')}
+            available_names = {item.relative_to(corpus(case)).as_posix() for item in available}
+            for name in sorted(indexed - available_names):
+                skipped.append({'file': name, 'error': 'Indexed processed text is missing or unavailable.'})
+                db.execute('INSERT OR IGNORE INTO search_files(run_id,file,status,error) VALUES(?,?,?,?)',
+                           (run_id, name, 'not searched', 'Indexed processed text is missing or unavailable.'))
+        db.execute('UPDATE search_runs SET files_searched=?,files_skipped=?,total_hits=?,files_with_hits=? WHERE run_id=?',
+                   (searched, json.dumps(skipped, ensure_ascii=False), seq, found_files, run_id))
+    return batch(case, run_id, 0, limit)
+
+if __name__ == '__main__': run_action(main)

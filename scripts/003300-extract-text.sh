@@ -8,10 +8,10 @@ fi
 
 CASE_NAME="$1"
 
-BASE_DIR="workspace/cases/${CASE_NAME}"
-NORMALIZATION_DIR="${BASE_DIR}/03_processing/032_normalization"
-TEXT_DIR="${BASE_DIR}/03_processing/033_text_extracted"
-DEBUG_DIR="${BASE_DIR}/05_debug"
+BASE_DIR="${TDW_CASES_DIR:?SA case root is required}/${CASE_NAME}"
+NORMALIZATION_DIR="${BASE_DIR}/${TDW_CASE_NORMALIZATION:?SA path is required}"
+TEXT_DIR="${BASE_DIR}/${TDW_CASE_EXTRACTED:?SA path is required}"
+DEBUG_DIR="${BASE_DIR}/${TDW_CASE_DEBUG:?SA path is required}"
 LOG_PATH="${DEBUG_DIR}/003300-extract-text.log"
 MANIFEST_PATH="${TEXT_DIR}/manifest.tsv"
 

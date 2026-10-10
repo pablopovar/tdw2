@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "name": "search-batch",
+  "capability": "saved-search-batch",
+  "visibility": "chat",
+  "description": "Get another bounded batch from a saved search.",
+  "args": {
+    "fields": {
+      "run_id": {
+        "type": "string",
+        "required": true
+      }
+    },
+    "optional": {
+      "offset": "integer",
+      "limit": "integer"
+    },
+    "defaults": {
+      "offset": 0,
+      "limit": 10
+    },
+    "example": {
+      "run_id": "paste-run-id",
+      "offset": 0,
+      "limit": 10
+    },
+    "bounds": {
+      "offset": {
+        "min": 0,
+        "max": 10000000
+      },
+      "limit": {
+        "min": 1,
+        "max": 20
+      }
+    }
+  },
+  "result": {
+    "records": "array",
+    "complete": "boolean"
+  },
+  "notify_members": false
+}

@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "name": "upload-document",
+  "visibility": "internal",
+  "description": "Intake a transferred source document into a case.",
+  "args": {
+    "fields": {
+      "name": {
+        "type": "string",
+        "required": true
+      },
+      "transfer_id": {
+        "type": "string",
+        "required": true
+      }
+    },
+    "optional": {},
+    "defaults": {},
+    "example": {},
+    "bounds": {}
+  },
+  "result": {
+    "uploaded": "string",
+    "bytes": "integer"
+  },
+  "notify_members": false
+}

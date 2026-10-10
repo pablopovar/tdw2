@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "name": "find-near",
+  "visibility": "chat",
+  "description": "Find two literal terms within a line gap; proximity does not establish causation.",
+  "args": {
+    "fields": {
+      "terms": {
+        "type": "array",
+        "required": true
+      }
+    },
+    "optional": {
+      "offset": "integer",
+      "limit": "integer",
+      "whole_word": "boolean",
+      "before": "integer",
+      "after": "integer",
+      "max_gap_lines": "integer",
+      "file": "string"
+    },
+    "defaults": {
+      "offset": 0,
+      "limit": 10,
+      "whole_word": true,
+      "before": 2,
+      "after": 2,
+      "max_gap_lines": 5
+    },
+    "example": {
+      "terms": [
+        "fall",
+        "hip"
+      ],
+      "whole_word": true,
+      "max_gap_lines": 5,
+      "before": 2,
+      "after": 2,
+      "limit": 10
+    },
+    "bounds": {
+      "offset": {
+        "min": 0,
+        "max": 10000000
+      },
+      "limit": {
+        "min": 1,
+        "max": 10
+      },
+      "before": {
+        "min": 0,
+        "max": 5
+      },
+      "after": {
+        "min": 0,
+        "max": 5
+      },
+      "max_gap_lines": {
+        "min": 0,
+        "max": 20
+      }
+    },
+    "term_limits": {
+      "min": 2,
+      "max": 2,
+      "max_chars": 200
+    }
+  },
+  "result": {
+    "total_proximity_pairs": "integer",
+    "records": "array"
+  },
+  "notify_members": true
+}

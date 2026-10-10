@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "name": "case-inventory",
+  "visibility": "internal",
+  "description": "List cases or one case's uploads and indexed documents.",
+  "args": {
+    "fields": {},
+    "optional": {
+      "list_cases": "boolean"
+    },
+    "defaults": {
+      "list_cases": false
+    },
+    "example": {},
+    "bounds": {}
+  },
+  "result": {
+    "documents": "array",
+    "uploads": "array"
+  },
+  "notify_members": false
+}

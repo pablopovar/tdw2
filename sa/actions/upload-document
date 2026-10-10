@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from sa.common import EXISTING, case_path, run_action
+from tdw_config import CONFIG
+
+def main(case, args):
+    base = case_path(case)
+    if EXISTING and base == EXISTING: raise ValueError('This existing case is read-only.')
+    name, transfer_id = args.get('name'), args.get('transfer_id')
+    if (not isinstance(name, str) or not name or name != Path(name).name or '\\' in name or
+        any(ord(ch) < 32 for ch in name) or name.startswith('.') or name == CONFIG['sa']['excluded_filename']):
+        raise ValueError('Invalid upload filename.')
+    if Path(name).suffix.lower() not in CONFIG['uploads']['extensions']:
+        raise ValueError('Unsupported upload type.')
+    if not isinstance(transfer_id, str) or not re.fullmatch(r'[a-f0-9]{32}', transfer_id):
+        raise ValueError('Invalid upload transfer ID.')
+    transfer = Path(CONFIG['sa']['transfer_dir']) / transfer_id
+    if transfer.is_symlink() or not transfer.is_file(): raise ValueError('Upload transfer not found.')
+    size = transfer.stat().st_size
+    if not 0 < size <= CONFIG['server']['upload_limit_bytes']:
+        raise ValueError('Upload size is outside the allowed range.')
+    target = base / CONFIG['paths']['case_uploads'] / name
+    if target.exists(): raise ValueError('An uploaded file with this name already exists.')
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with target.open('xb') as output, transfer.open('rb') as source:
+            shutil.copyfileobj(source, output, CONFIG['server']['upload_chunk_bytes'])
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
+    finally:
+        transfer.unlink(missing_ok=True)
+    return {'uploaded': name, 'bytes': size, 'processed': False}
+
+if __name__ == '__main__': run_action(main)

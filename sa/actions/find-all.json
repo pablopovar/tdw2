@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "name": "find-all",
+  "visibility": "chat",
+  "description": "Find documents containing every supplied literal term.",
+  "args": {
+    "fields": {
+      "terms": {
+        "type": "array",
+        "required": true
+      }
+    },
+    "optional": {
+      "offset": "integer",
+      "limit": "integer"
+    },
+    "defaults": {
+      "offset": 0,
+      "limit": 20
+    },
+    "example": {
+      "terms": [
+        "Mario",
+        "Silo"
+      ]
+    },
+    "bounds": {
+      "offset": {
+        "min": 0,
+        "max": 10000000
+      },
+      "limit": {
+        "min": 1,
+        "max": 50
+      }
+    },
+    "term_limits": {
+      "min": 1,
+      "max": 20,
+      "max_chars": 200
+    }
+  },
+  "result": {
+    "documents_found": "integer",
+    "records": "array"
+  },
+  "notify_members": true
+}

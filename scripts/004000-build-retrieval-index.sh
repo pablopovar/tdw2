@@ -7,13 +7,13 @@ if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
 fi
 
 CASE_NAME="$1"
-TEXT_STAGE="${2:-034_text_concatenated}"
+TEXT_STAGE="${2:-${TDW_CASE_TEXT:?SA text path is required}}"
 
-BASE_DIR="workspace/cases/${CASE_NAME}"
-TEXT_DIR="${BASE_DIR}/03_processing/${TEXT_STAGE}"
-INDEX_DIR="${BASE_DIR}/04_retrieval_index"
-DEBUG_DIR="${BASE_DIR}/05_debug"
-DB_PATH="${INDEX_DIR}/case_search.sqlite"
+BASE_DIR="${TDW_CASES_DIR:?SA case root is required}/${CASE_NAME}"
+TEXT_DIR="${BASE_DIR}/${TEXT_STAGE}"
+INDEX_DIR="${BASE_DIR}/${TDW_CASE_INDEX_DIR:?SA path is required}"
+DEBUG_DIR="${BASE_DIR}/${TDW_CASE_DEBUG:?SA path is required}"
+DB_PATH="${BASE_DIR}/${TDW_CASE_INDEX:?SA index path is required}"
 DB_TMP_PATH="${DB_PATH}.tmp.$$"
 LOG_PATH="${DEBUG_DIR}/004000-build-retrieval-index.log"
 
@@ -58,6 +58,7 @@ trap cleanup EXIT
 } | tee -a "$LOG_PATH"
 
 python3 - "$CASE_NAME" "$TEXT_DIR" "$DB_TMP_PATH" <<'PY'
+import os
 import re
 import sqlite3
 import sys
@@ -68,8 +69,8 @@ CASE_NAME = sys.argv[1]
 TEXT_DIR = Path(sys.argv[2])
 DB_PATH = Path(sys.argv[3])
 
-CHUNK_LINES = 80
-OVERLAP_LINES = 10
+CHUNK_LINES = int(os.environ['TDW_INDEX_CHUNK_LINES'])
+OVERLAP_LINES = int(os.environ['TDW_INDEX_OVERLAP_LINES'])
 
 
 def infer_page_number(path: Path):
@@ -166,11 +167,7 @@ chunk_count = 0
 empty_file_count = 0
 
 for text_path in text_files:
-    relative_text_path = (
-        text_path.relative_to(Path.cwd()).as_posix()
-        if text_path.is_absolute()
-        else text_path.as_posix()
-    )
+    relative_text_path = text_path.as_posix()
     rel_to_text_dir = text_path.relative_to(TEXT_DIR).as_posix()
     page_number = infer_page_number(text_path)
 

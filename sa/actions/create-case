@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+import os
+import subprocess
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from sa.common import CASES, processing_environment, run_action
+from tdw_config import ROOT
+
+def main(case, args):
+    if (CASES / case).exists(): raise ValueError('Case already exists.')
+    env = processing_environment()
+    proc = subprocess.run(['bash', str(ROOT/'scripts/new-case.sh'), case],
+                          cwd=ROOT, env=env, capture_output=True, text=True)
+    if proc.returncode: raise ValueError(proc.stderr.strip() or proc.stdout.strip() or 'Case creation failed.')
+    return {'case_created': case, 'path': str(CASES/case)}
+
+if __name__ == '__main__': run_action(main)

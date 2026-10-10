@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "name": "find-lines",
+  "visibility": "chat",
+  "description": "Find lines containing any literal term (OR); default whole words.",
+  "args": {
+    "fields": {
+      "terms": {
+        "type": "array",
+        "required": true
+      }
+    },
+    "optional": {
+      "offset": "integer",
+      "limit": "integer",
+      "whole_word": "boolean",
+      "before": "integer",
+      "after": "integer",
+      "file": "string"
+    },
+    "defaults": {
+      "offset": 0,
+      "limit": 20,
+      "whole_word": true,
+      "before": 2,
+      "after": 2
+    },
+    "example": {
+      "terms": [
+        "fall",
+        "fell"
+      ],
+      "whole_word": true,
+      "before": 2,
+      "after": 2,
+      "limit": 20
+    },
+    "bounds": {
+      "offset": {
+        "min": 0,
+        "max": 10000000
+      },
+      "limit": {
+        "min": 1,
+        "max": 50
+      },
+      "before": {
+        "min": 0,
+        "max": 20
+      },
+      "after": {
+        "min": 0,
+        "max": 20
+      }
+    },
+    "term_limits": {
+      "min": 1,
+      "max": 20,
+      "max_chars": 200
+    }
+  },
+  "result": {
+    "total_matching_lines": "integer",
+    "records": "array"
+  },
+  "notify_members": true
+}

@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "name": "create-case",
+  "visibility": "internal",
+  "description": "Create a new case storage tree in SA.",
+  "args": {
+    "fields": {},
+    "optional": {},
+    "defaults": {},
+    "example": {},
+    "bounds": {}
+  },
+  "result": {
+    "case_created": "string"
+  },
+  "notify_members": false
+}

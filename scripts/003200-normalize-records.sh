@@ -8,10 +8,10 @@ fi
 
 CASE_NAME="$1"
 
-BASE_DIR="workspace/cases/${CASE_NAME}"
-INCOMING_DIR="${BASE_DIR}/03_processing/031_incoming"
-NORMALIZATION_DIR="${BASE_DIR}/03_processing/032_normalization"
-DEBUG_DIR="${BASE_DIR}/05_debug"
+BASE_DIR="${TDW_CASES_DIR:?SA case root is required}/${CASE_NAME}"
+INCOMING_DIR="${BASE_DIR}/${TDW_CASE_INCOMING:?SA path is required}"
+NORMALIZATION_DIR="${BASE_DIR}/${TDW_CASE_NORMALIZATION:?SA path is required}"
+DEBUG_DIR="${BASE_DIR}/${TDW_CASE_DEBUG:?SA path is required}"
 QUARANTINE_DIR="${DEBUG_DIR}/quarantine/broken-pdf"
 LOG_PATH="${DEBUG_DIR}/003200-normalize-records.log"
 PDF_INTEGRITY_LOG="${DEBUG_DIR}/003200-pdf-integrity.log"

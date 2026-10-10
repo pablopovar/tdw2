@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "name": "processing-log",
+  "visibility": "internal",
+  "description": "Read the bounded SA processing log for a case.",
+  "args": {
+    "fields": {},
+    "optional": {},
+    "defaults": {},
+    "example": {},
+    "bounds": {}
+  },
+  "result": {
+    "log": "string"
+  },
+  "notify_members": false
+}

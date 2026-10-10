@@ -8,10 +8,10 @@ fi
 
 CASE_NAME="$1"
 
-BASE_DIR="workspace/cases/${CASE_NAME}"
-SOURCE_DIR="${BASE_DIR}/03_processing/033_text_extracted"
-TARGET_DIR="${BASE_DIR}/03_processing/034_text_concatenated"
-DEBUG_DIR="${BASE_DIR}/05_debug"
+BASE_DIR="${TDW_CASES_DIR:?SA case root is required}/${CASE_NAME}"
+SOURCE_DIR="${BASE_DIR}/${TDW_CASE_EXTRACTED:?SA path is required}"
+TARGET_DIR="${BASE_DIR}/${TDW_CASE_TEXT:?SA path is required}"
+DEBUG_DIR="${BASE_DIR}/${TDW_CASE_DEBUG:?SA path is required}"
 LOG_PATH="${DEBUG_DIR}/003400-concatenate-text.log"
 
 if [ ! -d "$BASE_DIR" ]; then

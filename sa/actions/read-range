@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from sa.common import action_contract, bounded, digest, run_action, snippet, source
+
+def main(case, args):
+    item = source(case, args.get('file'))
+    data = item.read_bytes(); lines = data.decode('utf-8', errors='replace').splitlines()
+    options = action_contract()['args']
+    start = bounded(args, 'start', high=max(1, len(lines)))
+    end = bounded(args, 'end', low=start,
+                  high=min(start+options['max_span_lines']-1, len(lines)),
+                  default=min(start+options['default_span_lines']-1, len(lines)))
+    return {'record': snippet(case, item, lines, start, end, digest(data)),
+            'total_lines': len(lines), 'next_line': end+1 if end < len(lines) else None}
+
+if __name__ == '__main__': run_action(main)

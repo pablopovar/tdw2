@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "name": "process-case",
+  "visibility": "internal",
+  "description": "Process and index the uploaded documents with the configured SA pipeline.",
+  "args": {
+    "fields": {},
+    "optional": {},
+    "defaults": {},
+    "example": {},
+    "bounds": {}
+  },
+  "result": {
+    "searchable_files": "integer",
+    "warnings": "array"
+  },
+  "notify_members": false
+}

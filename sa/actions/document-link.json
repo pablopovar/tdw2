@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "name": "document-link",
+  "visibility": "internal",
+  "description": "Resolve an indexed processed filename to its immutable permalink.",
+  "args": {
+    "fields": {
+      "file": {
+        "type": "string",
+        "required": true
+      }
+    },
+    "optional": {},
+    "defaults": {},
+    "example": {},
+    "bounds": {}
+  },
+  "result": {
+    "permalink": "string"
+  },
+  "notify_members": false
+}

@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "name": "word-context",
+  "visibility": "chat",
+  "description": "Find literal occurrences with surrounding lines.",
+  "args": {
+    "fields": {
+      "text": {
+        "type": "string",
+        "required": true
+      }
+    },
+    "optional": {
+      "offset": "integer",
+      "limit": "integer",
+      "before": "integer",
+      "after": "integer",
+      "file": "string"
+    },
+    "defaults": {
+      "offset": 0,
+      "limit": 20,
+      "before": 5,
+      "after": 5
+    },
+    "example": {
+      "text": "CPR",
+      "before": 5,
+      "after": 5
+    },
+    "bounds": {
+      "offset": {
+        "min": 0,
+        "max": 10000000
+      },
+      "limit": {
+        "min": 1,
+        "max": 50
+      },
+      "before": {
+        "min": 0,
+        "max": 20
+      },
+      "after": {
+        "min": 0,
+        "max": 20
+      }
+    },
+    "text_max_chars": 500
+  },
+  "result": {
+    "total_occurrences": "integer",
+    "records": "array"
+  },
+  "notify_members": true
+}

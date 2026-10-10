@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""Return one bounded chunk for a read-only document tab; never put it in the chat feed."""
+import base64
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from sa.common import bounded, document_for_permalink, run_action
+from tdw_config import CONFIG
+
+def main(case, args):
+    item = document_for_permalink(case, args.get('document_id'))
+    size = item.stat().st_size
+    offset = bounded(args, 'offset', high=size)
+    length = bounded(args, 'length', high=CONFIG['sa']['document_chunk_bytes'],
+                     default=CONFIG['sa']['document_chunk_bytes'])
+    with item.open('rb') as stream:
+        stream.seek(offset); data = stream.read(length)
+    next_offset = offset + len(data)
+    return {'filename': item.name, 'bytes': size, 'offset': offset,
+            'content_base64': base64.b64encode(data).decode('ascii'),
+            'next_offset': next_offset if next_offset < size else None,
+            'complete': next_offset >= size}
+
+if __name__ == '__main__': run_action(main)

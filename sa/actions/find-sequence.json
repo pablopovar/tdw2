@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "name": "find-sequence",
+  "visibility": "chat",
+  "description": "Find documents containing terms in supplied order, with gaps.",
+  "args": {
+    "fields": {
+      "terms": {
+        "type": "array",
+        "required": true
+      }
+    },
+    "optional": {
+      "offset": "integer",
+      "limit": "integer",
+      "min_terms": "integer"
+    },
+    "defaults": {
+      "offset": 0,
+      "limit": 20,
+      "min_terms": 2
+    },
+    "example": {
+      "terms": [
+        "Mario",
+        "Luis",
+        "Rodriguez",
+        "Cobos",
+        "Silo"
+      ],
+      "min_terms": 2
+    },
+    "bounds": {
+      "offset": {
+        "min": 0,
+        "max": 10000000
+      },
+      "limit": {
+        "min": 1,
+        "max": 50
+      },
+      "min_terms": {
+        "min": 2,
+        "max": 20
+      }
+    },
+    "term_limits": {
+      "min": 2,
+      "max": 20,
+      "max_chars": 200
+    }
+  },
+  "result": {
+    "documents_found": "integer",
+    "records": "array"
+  },
+  "notify_members": true
+}

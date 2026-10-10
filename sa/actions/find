@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+import re
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from sa.common import bounded, corpus, digest, document_ref, files, literal_text_arg, run_action, snippet, source
+from tdw_config import CONFIG
+
+def main(case, args):
+    text = literal_text_arg(args)
+    offset, limit = bounded(args, 'offset'), bounded(args, 'limit')
+    before, after = bounded(args, 'before'), bounded(args, 'after')
+    selected = [source(case, args['file'])] if args.get('file') else files(case)
+    pattern = re.compile(re.escape(text), re.IGNORECASE)
+    total, records, counts = 0, [], []
+    for item in selected:
+        data = item.read_bytes(); lines = data.decode('utf-8', errors='replace').splitlines()
+        sha = digest(data); count = 0
+        for number, line in enumerate(lines, 1):
+            for match in pattern.finditer(line):
+                if offset <= total < offset+limit:
+                    row = snippet(case, item, lines, max(1, number-before), min(len(lines), number+after), sha)
+                    row.update({'match_line': number, 'match_column': match.start()+1})
+                    records.append(row)
+                total += 1; count += 1
+        if count:
+            name = item.relative_to(corpus(case)).as_posix()
+            counts.append({'file': name, **document_ref(case, name), 'occurrences': count})
+    return {'matching': 'case-insensitive literal substring; each occurrence counted once',
+            'files_searched': len(selected), 'total_occurrences': total,
+            'file_counts': counts[:CONFIG['sa']['file_count_preview']], 'file_counts_truncated': len(counts)>CONFIG['sa']['file_count_preview'],
+            'records': records, 'complete': offset+limit >= total,
+            'next_offset': offset+limit if offset+limit < total else None}
+
+if __name__ == '__main__': run_action(main)

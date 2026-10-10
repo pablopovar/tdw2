@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "name": "read-ranges",
+  "visibility": "chat",
+  "description": "Read two to eight bounded ranges together.",
+  "args": {
+    "fields": {
+      "ranges": {
+        "type": "array",
+        "required": true
+      }
+    },
+    "optional": {},
+    "defaults": {},
+    "example": {
+      "ranges": [
+        {
+          "file": "plan.txt",
+          "start": 1,
+          "end": 40
+        },
+        {
+          "file": "notes.txt",
+          "start": 1,
+          "end": 40
+        }
+      ]
+    },
+    "bounds": {
+      "start": {
+        "min": 1,
+        "max": 10000000
+      },
+      "end": {
+        "min": 1,
+        "max": 10000000
+      }
+    },
+    "range_count_min": 2,
+    "range_count_max": 8,
+    "max_total_lines": 400,
+    "max_span_lines": 200
+  },
+  "result": {
+    "records": "array"
+  },
+  "notify_members": true
+}

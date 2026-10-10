@@ -8,10 +8,10 @@ fi
 
 CASE_NAME="$1"
 
-BASE_DIR="workspace/cases/${CASE_NAME}"
-UPLOADED_DIR="${BASE_DIR}/01_uploaded_records"
-INCOMING_DIR="${BASE_DIR}/03_processing/031_incoming"
-DEBUG_DIR="${BASE_DIR}/05_debug"
+BASE_DIR="${TDW_CASES_DIR:?SA case root is required}/${CASE_NAME}"
+UPLOADED_DIR="${BASE_DIR}/${TDW_CASE_UPLOADS:?SA path is required}"
+INCOMING_DIR="${BASE_DIR}/${TDW_CASE_INCOMING:?SA path is required}"
+DEBUG_DIR="${BASE_DIR}/${TDW_CASE_DEBUG:?SA path is required}"
 LOG_PATH="${DEBUG_DIR}/003100-process-incoming.log"
 
 if [ ! -d "$BASE_DIR" ]; then

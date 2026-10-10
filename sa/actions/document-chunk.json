@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "name": "document-chunk",
+  "visibility": "internal",
+  "description": "Read a bounded raw chunk of an immutable processed-document permalink.",
+  "args": {
+    "fields": {
+      "document_id": {
+        "type": "string",
+        "required": true
+      }
+    },
+    "optional": {
+      "offset": "integer",
+      "length": "integer"
+    },
+    "defaults": {
+      "offset": 0
+    },
+    "example": {},
+    "bounds": {
+      "offset": {
+        "min": 0,
+        "max": 1000000000000
+      },
+      "length": {
+        "min": 1,
+        "max": 1073741824
+      }
+    }
+  },
+  "result": {
+    "content_base64": "string",
+    "next_offset": "integer|null"
+  },
+  "notify_members": false
+}
