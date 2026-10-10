@@ -3,6 +3,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -141,6 +142,26 @@ class ProtocolTests(unittest.TestCase):
         after = self.tdw('document-link', {'file': 'record.txt'}, 'NewCase')['permalink']
         self.assertEqual(before, after)
         self.assertEqual(self.tdw('case-inventory', {}, 'NewCase')['searchable_files'], 1)
+
+    def test_existing_case_uses_read_only_permalink_registry(self):
+        base = self.work / 'cases' / self.case
+        registry = base / '07_documents' / 'permalinks.sqlite'
+        registry.parent.mkdir()
+        with sqlite3.connect(registry) as db:
+            db.execute('CREATE TABLE documents(document_id TEXT PRIMARY KEY, source_key TEXT UNIQUE)')
+            db.execute('INSERT INTO documents VALUES(?,?)', ('a' * 32, 'a.txt'))
+            db.execute('INSERT INTO documents VALUES(?,?)', ('b' * 32, 'b.txt'))
+        config = json.loads(self.config_path.read_text())
+        config['paths']['existing_case'] = str(base)
+        self.config_path.write_text(json.dumps(config))
+        before = registry.stat().st_mtime_ns
+        inventory = self.tdw('case-inventory', {})
+        self.assertTrue(inventory['read_only'])
+        self.assertEqual(inventory['documents'][0]['document_id'], 'a' * 32)
+        self.assertEqual(registry.stat().st_mtime_ns, before)
+        denied = self.direct('process-case', {})
+        self.assertNotEqual(denied[0].returncode, 0)
+        self.assertEqual(denied[1]['status'], 'error')
 
     def test_new_action_and_member_are_discovered(self):
         action_dir = self.work / 'actions'

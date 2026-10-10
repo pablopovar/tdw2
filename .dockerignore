@@ -1,0 +1,8 @@
+.git
+.env
+workspace
+developer-notes
+reference
+__pycache__
+*.pyc
+tests

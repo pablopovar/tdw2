@@ -6,21 +6,45 @@ events, and hands source-data work to SA. SA alone creates case storage, process
 and indexes uploads, searches and reads processed text, and issues permanent
 document links. SA returns deterministic data; it does not interpret the case.
 
-## Run
+## Run with Docker Compose
 
-Edit [config/tdw.conf.json](config/tdw.conf.json), then run:
+The current Compose deployment uses Linux host networking so the container can
+reach the host's Ollama gateway at `127.0.0.1:11434`. It serves TDW only on the
+configured local address, currently `http://127.0.0.1:3116/`. The previous
+non-container server must be stopped before starting Compose on the same port.
+
+Create an ignored `.env` from [.env.example](.env.example). Set
+`TDW_EXISTING_CASE_DIR` to the absolute path of the processed Price case and
+`TDW_UID`/`TDW_GID` to the owner of `workspace/`. On Pablo's current machine,
+this `.env` has already been created. From this repository directory:
 
 ```sh
-python3 server.py
+docker compose up -d --build
+docker compose ps
 ```
 
-Open the address set by `server.host` and `server.port` (currently
-`http://127.0.0.1:3116/`). The configuration is required; startup fails if it is
-missing or malformed. `TDW_CONFIG=/absolute/path/to/tdw.conf.json` selects an
-alternate *complete* configuration for disposable tests. Individual environment
-overrides for model, port, and case paths are not used. The configured Ollama
-service must provide the model declared by each enabled member; the initial
-Detective uses `gpt-oss:120b-cloud`.
+Open [the dashboard](http://127.0.0.1:3116/?case=price). Use
+`docker compose logs -f tdw` to inspect startup or processing errors, and
+`docker compose down` to stop the service. Do not use `down -v` to manage case
+data; the Compose service bind-mounts the existing `workspace/` directory so
+chat, searches, reviews, cases, and document IDs survive image rebuilds. The
+external Price case is mounted read-only. The image includes `qpdf` and
+`pdftotext` for SA processing; the host Ollama service must be running with the
+model selected by `ai-staff/detective.json` (`gpt-oss:120b-cloud`).
+
+The container reads [config/tdw.conf.json](config/tdw.conf.json) as its global
+configuration. At startup its entrypoint writes one temporary runtime copy
+with the existing-case path changed to the container mount. Other settings,
+including the model service URL, remain as configured. Edit the global file
+and restart Compose to apply configuration changes; rebuild when code or the
+Dockerfile changes. This Compose file targets Pablo's Linux development host;
+Mac deployment will need its host-networking and Ollama access checked before
+installation.
+
+For a direct Python run, use `python3 server.py` with Compose stopped. The
+configuration is required; startup fails if it is missing or malformed.
+`TDW_CONFIG=/absolute/path/to/tdw.conf.json` selects an alternate *complete*
+configuration for disposable tests.
 
 Create a case, supply the one best-effort case description, upload files with
 optional human descriptions, then process. Upload and processing do not ask an

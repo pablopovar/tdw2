@@ -68,6 +68,11 @@ def registry_path(case):
 
 def sync_permalinks(case):
     location = registry_path(case)
+    if EXISTING and case_path(case) == EXISTING:
+        if not location.is_file():
+            raise ValueError('The read-only existing case has no permalink registry.')
+        with sqlite3.connect(location.as_uri() + '?mode=ro', uri=True) as db:
+            return {row[1]: row[0] for row in db.execute('SELECT document_id,source_key FROM documents')}
     location.parent.mkdir(parents=True, exist_ok=True)
     available = files(case)
     with sqlite3.connect(location) as db:
