@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "name": "delete-case",
+  "visibility": "internal",
+  "description": "Permanently remove a local case's SA files, index, document links, and saved searches.",
+  "args": {
+    "fields": {},
+    "optional": {},
+    "defaults": {},
+    "example": {},
+    "bounds": {}
+  },
+  "result": {
+    "case_deleted": "string",
+    "deleted_search_runs": "integer"
+  },
+  "notify_members": false
+}

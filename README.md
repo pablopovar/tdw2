@@ -14,28 +14,24 @@ configured local address, currently `http://127.0.0.1:3116/`. The previous
 non-container server must be stopped before starting Compose on the same port.
 
 Create an ignored `.env` from [.env.example](.env.example). Set
-`TDW_EXISTING_CASE_DIR` to the absolute path of the processed Price case and
-`TDW_UID`/`TDW_GID` to the owner of `workspace/`. On Pablo's current machine,
-this `.env` has already been created. From this repository directory:
+`TDW_UID`/`TDW_GID` to the owner of `workspace/`. From this repository directory:
 
 ```sh
 docker compose up -d --build
 docker compose ps
 ```
 
-Open [the dashboard](http://127.0.0.1:3116/?case=price). Use
+Open [the dashboard](http://127.0.0.1:3116/). Use
 `docker compose logs -f tdw` to inspect startup or processing errors, and
 `docker compose down` to stop the service. Do not use `down -v` to manage case
 data; the Compose service bind-mounts the existing `workspace/` directory so
 chat, searches, reviews, cases, and document IDs survive image rebuilds. The
-external Price case is mounted read-only. The image includes `qpdf` and
+cases all live in the same writable SA-managed case directory. The image includes `qpdf` and
 `pdftotext` for SA processing; the host Ollama service must be running with the
 model selected by `ai-staff/detective.json` (`gpt-oss:120b-cloud`).
 
 The container reads [config/tdw.conf.json](config/tdw.conf.json) as its global
-configuration. At startup its entrypoint writes one temporary runtime copy
-with the existing-case path changed to the container mount. Other settings,
-including the model service URL, remain as configured. Edit the global file
+configuration. Edit the global file
 and restart Compose to apply configuration changes; rebuild when code or the
 Dockerfile changes. This Compose file targets Pablo's Linux development host;
 Mac deployment will need its host-networking and Ollama access checked before

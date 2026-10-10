@@ -20,7 +20,7 @@ class ProtocolTests(unittest.TestCase):
         config = json.loads((ROOT / 'config/tdw.conf.json').read_text())
         config['paths'].update(workspace=str(self.work), cases=str(self.work / 'cases'),
                                chat_db=str(self.work / 'chat.sqlite'),
-                               sa_search_db=str(self.work / 'search.sqlite'), existing_case='')
+                               sa_search_db=str(self.work / 'search.sqlite'))
         config['sa']['transfer_dir'] = str(self.work / 'transfers')
         self.config_path = self.work / 'tdw.conf.json'
         self.config_path.write_text(json.dumps(config))
@@ -143,7 +143,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(before, after)
         self.assertEqual(self.tdw('case-inventory', {}, 'NewCase')['searchable_files'], 1)
 
-    def test_existing_case_uses_read_only_permalink_registry(self):
+    def test_all_cases_are_managed_and_deletable(self):
         base = self.work / 'cases' / self.case
         registry = base / '07_documents' / 'permalinks.sqlite'
         registry.parent.mkdir()
@@ -151,17 +151,18 @@ class ProtocolTests(unittest.TestCase):
             db.execute('CREATE TABLE documents(document_id TEXT PRIMARY KEY, source_key TEXT UNIQUE)')
             db.execute('INSERT INTO documents VALUES(?,?)', ('a' * 32, 'a.txt'))
             db.execute('INSERT INTO documents VALUES(?,?)', ('b' * 32, 'b.txt'))
-        config = json.loads(self.config_path.read_text())
-        config['paths']['existing_case'] = str(base)
-        self.config_path.write_text(json.dumps(config))
         before = registry.stat().st_mtime_ns
         inventory = self.tdw('case-inventory', {})
-        self.assertTrue(inventory['read_only'])
+        self.assertNotIn('read_only', inventory)
         self.assertEqual(inventory['documents'][0]['document_id'], 'a' * 32)
         self.assertEqual(registry.stat().st_mtime_ns, before)
-        denied = self.direct('process-case', {})
-        self.assertNotEqual(denied[0].returncode, 0)
-        self.assertEqual(denied[1]['status'], 'error')
+        deleted = self.tdw('delete-case', {})
+        self.assertEqual(deleted['case_deleted'], self.case)
+        self.assertFalse(base.exists())
+        self.assertNotIn(self.case, self.tdw('case-inventory', {'list_cases': True})['cases'])
+        recreated = self.tdw('create-case', {})
+        self.assertEqual(recreated['case_created'], self.case)
+        self.assertTrue(base.is_dir())
 
     def test_new_action_and_member_are_discovered(self):
         action_dir = self.work / 'actions'

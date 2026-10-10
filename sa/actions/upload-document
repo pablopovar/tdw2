@@ -5,12 +5,11 @@ import shutil
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from sa.common import EXISTING, case_path, run_action
+from sa.common import case_path, run_action
 from tdw_config import CONFIG
 
 def main(case, args):
     base = case_path(case)
-    if EXISTING and base == EXISTING: raise ValueError('This existing case is read-only.')
     name, transfer_id = args.get('name'), args.get('transfer_id')
     if (not isinstance(name, str) or not name or name != Path(name).name or '\\' in name or
         any(ord(ch) < 32 for ch in name) or name.startswith('.') or name == CONFIG['sa']['excluded_filename']):

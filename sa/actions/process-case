@@ -4,12 +4,11 @@ import sys
 import uuid
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from sa.common import CASES, EXISTING, case_path, files, processing_environment, run_action, sync_permalinks
+from sa.common import CASES, case_path, files, processing_environment, run_action, sync_permalinks
 from tdw_config import CONFIG, ROOT
 
 def main(case, args):
     base = case_path(case)
-    if EXISTING and base == EXISTING: raise ValueError('This existing case is read-only.')
     generation = base / CONFIG['paths']['case_history'] / ('processing-' + uuid.uuid4().hex)
     generation.mkdir(parents=True)
     old_processing = base / CONFIG['paths']['case_processing']

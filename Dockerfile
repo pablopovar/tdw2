@@ -11,4 +11,4 @@ RUN apt-get update \
 WORKDIR /app
 COPY . /app
 
-ENTRYPOINT ["python3", "/app/docker/entrypoint.py"]
+ENTRYPOINT ["python3", "/app/server.py"]

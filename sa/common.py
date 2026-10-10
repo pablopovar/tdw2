@@ -11,7 +11,6 @@ import uuid
 from tdw_config import CONFIG, ROOT, path as config_path
 
 CASES = config_path('cases')
-EXISTING = Path(CONFIG['paths']['existing_case']).resolve() if CONFIG['paths']['existing_case'] else None
 SEARCH_DB = config_path('sa_search_db')
 
 
@@ -30,7 +29,7 @@ def processing_environment():
 def case_path(case):
     if not isinstance(case, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', case) or len(case) > CONFIG['chat']['case_name_max_chars']:
         raise ValueError('Invalid case name.')
-    place = EXISTING if EXISTING and case == EXISTING.name else CASES / case
+    place = CASES / case
     if place.is_symlink() or not place.is_dir():
         raise ValueError('Case does not exist.')
     return place
@@ -68,11 +67,6 @@ def registry_path(case):
 
 def sync_permalinks(case):
     location = registry_path(case)
-    if EXISTING and case_path(case) == EXISTING:
-        if not location.is_file():
-            raise ValueError('The read-only existing case has no permalink registry.')
-        with sqlite3.connect(location.as_uri() + '?mode=ro', uri=True) as db:
-            return {row[1]: row[0] for row in db.execute('SELECT document_id,source_key FROM documents')}
     location.parent.mkdir(parents=True, exist_ok=True)
     available = files(case)
     with sqlite3.connect(location) as db:

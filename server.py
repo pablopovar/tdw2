@@ -198,6 +198,15 @@ def save_case_description(case, description):
                           'kind': 'case-description'})
 
 
+def clear_case_feed(case):
+    """Remove TDW-owned state after SA has removed the case and its searches."""
+    with connect() as c:
+        for table in ('intake_questions', 'intake_documents', 'messages', 'jobs',
+                      'case_onboarding', 'case_descriptions', 'upload_descriptions',
+                      'search_reviews', 'prompt_history'):
+            c.execute(f'DELETE FROM {table} WHERE case_name=?', (case,))
+
+
 def upload_descriptions(case):
     with connect() as c:
         return {r['filename']: r['description'] for r in c.execute(
@@ -331,7 +340,7 @@ class Handler(BaseHTTPRequestHandler):
                                  and 'document_coverage' in m['body']),None)
                 search=search_review_state(case,latest_run) if latest_run else None
                 self.send_json({'messages':events,'job':status(case),'searchable_files':inventory['searchable_files'],
-                    'read_only':inventory['read_only'], 'documents':inventory['documents'],'onboarding':onboarding_stage(case),
+                    'documents':inventory['documents'],'onboarding':onboarding_stage(case),
                     'search':search,
                     'case_question':CASE_QUESTION,'case_description':case_description(case),
                     'document_question':DOCUMENT_QUESTION,'upload_descriptions':upload_descriptions(case),
@@ -352,8 +361,7 @@ class Handler(BaseHTTPRequestHandler):
                 query=parse_qs(url.query,keep_blank_values=True)
                 case=query.get('case',[''])[0];name=query.get('name',[''])[0]
                 description=query.get('description',[''])[0]
-                inventory=sa_execute(case, {'action':'case-inventory','args':{}})
-                if inventory['read_only']:raise ValueError('This existing case is read-only.')
+                sa_execute(case, {'action':'case-inventory','args':{}})
                 if not isinstance(description,str) or len(description)>CONFIG['onboarding']['document_description_limit_chars']:
                     raise ValueError('Document description exceeds the configured limit.')
                 if not 0<size<=CONFIG['server']['upload_limit_bytes']:
@@ -404,6 +412,19 @@ class Handler(BaseHTTPRequestHandler):
                 append(case,CONFIG['chat']['system_speaker'],{'text':CASE_QUESTION,'kind':'case-question'})
                 self.send_json({'ok':True},202);return
             inventory=sa_execute(case,{'action':'case-inventory','args':{}})
+            if url.path=='/api/cases/delete':
+                if body.get('confirm_name') != case:
+                    raise ValueError('Type the exact case name to confirm deletion.')
+                lock=lock_for(case)
+                if not lock.acquire(blocking=False):
+                    raise ValueError('This case is busy. Wait for the current operation.')
+                try:
+                    result=sa_execute(case,{'action':'delete-case','args':{}})
+                    clear_case_feed(case)
+                finally:
+                    lock.release()
+                self.send_json({'ok':True,'case_deleted':case,
+                                'deleted_search_runs':result['deleted_search_runs']});return
             if url.path=='/api/case-description':
                 save_case_description(case,body.get('description'))
                 self.send_json({'ok':True});return
@@ -411,7 +432,6 @@ class Handler(BaseHTTPRequestHandler):
                 result=review_search_hit(case,body.get('run_id'),body.get('seq'),body.get('label'))
                 self.send_json(result);return
             if url.path=='/api/process':
-                if inventory['read_only']:raise ValueError('This existing case is read-only; processing is not needed.')
                 background(case,lambda:process(case));self.send_json({'ok':True},202);return
             if url.path not in ['/api/message','/api/action']:raise ValueError('Unknown endpoint.')
             if onboarding_stage(case)=='foundation':
