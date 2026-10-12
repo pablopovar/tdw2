@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "name": "list-pages",
+  "visibility": "chat",
+  "description": "List extracted pages with page numbers and stable read-only page links.",
+  "args": {
+    "fields": {
+      "offset": {
+        "type": "integer",
+        "required": true
+      },
+      "limit": {
+        "type": "integer",
+        "required": true
+      }
+    },
+    "defaults": {},
+    "bounds": {
+      "offset": {
+        "min": 0,
+        "max": 10000000
+      },
+      "limit": {
+        "min": 1,
+        "max": 100
+      }
+    },
+    "example": {
+      "offset": 0,
+      "limit": 100
+    }
+  },
+  "result": {
+    "search_unit": "page",
+    "records": "array",
+    "pages_available": "integer"
+  },
+  "presentation": {
+    "title": "List extracted pages with page numbers and stable read-only page links.",
+    "labels": {
+      "records": "Pages",
+      "page": "Page in document",
+      "document": "Document",
+      "page_number": "Page number",
+      "permalink": "Open source",
+      "bytes": "Size",
+      "complete": "Complete",
+      "next_offset": "Next page offset",
+      "document_id": "Document link ID",
+      "page_id": "Page link ID",
+      "search_unit": "Search unit",
+      "documents_with_matches": "Documents with matches",
+      "pages_with_matches": "Pages with matches",
+      "documents_found": "Documents found",
+      "pages_found": "Pages found",
+      "document_counts": "Document counts",
+      "page_counts": "Page counts",
+      "source_coverage": "Source coverage",
+      "sources_not_searched": "Documents or pages not searched",
+      "documents_available": "Documents available",
+      "pages_available": "Pages available"
+    }
+  }
+}

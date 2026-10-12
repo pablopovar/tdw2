@@ -2,25 +2,42 @@
   "version": 1,
   "name": "read-range",
   "visibility": "chat",
-  "description": "Read one bounded processed-text range.",
+  "description": "Read an explicitly bounded line range from one selected document or page.",
   "args": {
     "fields": {
-      "file": {
+      "search_unit": {
         "type": "string",
+        "enum": [
+          "document",
+          "page"
+        ],
+        "required": true
+      },
+      "start": {
+        "type": "integer",
+        "required": true
+      },
+      "end": {
+        "type": "integer",
         "required": true
       }
     },
     "optional": {
-      "start": "integer",
-      "end": "integer"
+      "document": {
+        "type": "string",
+        "description": "Exact document filename previously returned by SA in the document field. Do not use document_id."
+      },
+      "page_id": {
+        "type": "string",
+        "description": "Exact permanent page link ID previously returned by SA in the page_id field."
+      }
     },
-    "defaults": {
-      "start": 1
-    },
+    "defaults": {},
     "example": {
-      "file": "record.txt",
+      "search_unit": "page",
+      "page_id": "00000000000000000000000000000000",
       "start": 1,
-      "end": 80
+      "end": 40
     },
     "bounds": {
       "start": {
@@ -33,10 +50,102 @@
       }
     },
     "default_span_lines": 80,
-    "max_span_lines": 200
+    "max_span_lines": 200,
+    "unit_field": "search_unit",
+    "unit_target_fields": {
+      "document": "document",
+      "page": "page_id"
+    },
+    "unit_target_required": true
   },
   "result": {
     "record": "object"
   },
-  "notify_members": true
+  "notify_members": true,
+  "presentation": {
+    "title": "Source passage",
+    "fields": [
+      {
+        "path": "record.file",
+        "label": "Document"
+      },
+      {
+        "path": "record.page_number",
+        "label": "Page in document"
+      },
+      {
+        "path": "record.citation",
+        "label": "Source location"
+      },
+      {
+        "path": "record.text",
+        "label": "Passage",
+        "format": "verbatim"
+      },
+      {
+        "path": "record.text_truncated",
+        "label": "Passage was truncated",
+        "format": "yes-no"
+      },
+      {
+        "path": "total_lines",
+        "label": "Total lines"
+      },
+      {
+        "path": "next_line",
+        "label": "Next line"
+      }
+    ],
+    "labels": {
+      "version": "Protocol version",
+      "status": "Status",
+      "case": "Case",
+      "action": "Action",
+      "request": "Request",
+      "args": "Parameters",
+      "record": "Returned material",
+      "records": "Results",
+      "documents_found": "Documents found",
+      "total": "Total",
+      "total_occurrences": "Occurrences",
+      "total_matching_lines": "Matching lines",
+      "total_proximity_pairs": "Nearby term pairs",
+      "matching_line": "Matching passage",
+      "matched_terms": "Matched terms",
+      "term_locations": "Term locations",
+      "start": "Start line",
+      "end": "End line",
+      "text": "Returned text",
+      "citation": "Source location",
+      "permalink": "Open source",
+      "sha256": "Content checksum",
+      "complete": "Complete",
+      "next_offset": "Next result offset",
+      "next_line": "Next line",
+      "text_truncated": "Text truncated",
+      "whole_word": "Whole-word matching",
+      "matching": "Matching rule",
+      "scope": "Search scope",
+      "terms": "Search terms",
+      "bytes": "Bytes",
+      "offset": "Offset",
+      "limit": "Limit",
+      "run_id": "Search run",
+      "document": "Document",
+      "page": "Page in document",
+      "page_number": "Page number",
+      "document_id": "Document link ID",
+      "page_id": "Page link ID",
+      "search_unit": "Search unit",
+      "documents_searched": "Documents searched",
+      "pages_searched": "Pages searched",
+      "documents_with_matches": "Documents with matches",
+      "pages_with_matches": "Pages with matches",
+      "pages_found": "Pages found",
+      "document_counts": "Document counts",
+      "page_counts": "Page counts",
+      "source_coverage": "Source coverage",
+      "sources_not_searched": "Documents or pages not searched"
+    }
+  }
 }

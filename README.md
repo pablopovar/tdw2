@@ -1,101 +1,57 @@
 # The Determined Workbench
 
-TDW is a local group conversation for a human investigator, configurable AI chat
-members, and Search Authority (SA). TDW keeps the shared feed, dispatches member
-events, and hands source-data work to SA. SA alone creates case storage, processes
-and indexes uploads, searches and reads processed text, and issues permanent
-document links. SA returns deterministic data; it does not interpret the case.
+TDW is a local, source-grounded review environment for evidence-heavy work. The shared feed keeps Search Authority (SA) retrieval, model analysis, source material, and human judgment visibly separate. SA alone owns the case dataset: intake, processing, indexing, storage, retrieval, and read-only exposure. It reports the requested result to the team feed and does not interpret it.
 
 ## Run with Docker Compose
 
-The current Compose deployment uses Linux host networking so the container can
-reach the host's Ollama gateway at `127.0.0.1:11434`. It serves TDW only on the
-configured local address, currently `http://127.0.0.1:3116/`. The previous
-non-container server must be stopped before starting Compose on the same port.
+The current Compose service uses Linux host networking to reach the host's Ollama service at `127.0.0.1:11434`. It binds the configured local address, currently `http://127.0.0.1:3116/`. Stop a prior server using that port before starting Compose.
 
-Create an ignored `.env` from [.env.example](.env.example). Set
-`TDW_UID`/`TDW_GID` to the owner of `workspace/`. From this repository directory:
+Copy `.env.example` to `.env` and set `TDW_UID` and `TDW_GID` to the owner of `workspace/`. Then, from this repository:
 
 ```sh
 docker compose up -d --build
 docker compose ps
 ```
 
-Open [the dashboard](http://127.0.0.1:3116/). Use
-`docker compose logs -f tdw` to inspect startup or processing errors, and
-`docker compose down` to stop the service. Do not use `down -v` to manage case
-data; the Compose service bind-mounts the existing `workspace/` directory so
-chat, searches, reviews, cases, and document IDs survive image rebuilds. The
-cases all live in the same writable SA-managed case directory. The image includes `qpdf` and
-`pdftotext` for SA processing; the host Ollama service must be running with the
-model selected by `ai-staff/detective.json` (`gpt-oss:120b-cloud`).
+Open [the dashboard](http://127.0.0.1:3116/). View service output with `docker compose logs -f tdw`; stop the service with `docker compose down`. Cases, chat, searches, decisions, and stable source links live in the mounted `workspace/` directory and survive image rebuilds. Do not use `down -v` to manage case data. The image includes the PDF utilities used by SA's existing processing stages.
 
-The container reads [config/tdw.conf.json](config/tdw.conf.json) as its global
-configuration. Edit the global file
-and restart Compose to apply configuration changes; rebuild when code or the
-Dockerfile changes. This Compose file targets Pablo's Linux development host;
-Mac deployment will need its host-networking and Ollama access checked before
-installation.
+The container reads `config/tdw.conf.json`. Restart Compose after config edits; rebuild after code or Dockerfile edits. This Compose setup is for a Linux development host. The final Mac install requires checking host networking and Ollama connectivity on that machine.
 
-For a direct Python run, use `python3 server.py` with Compose stopped. The
-configuration is required; startup fails if it is missing or malformed.
-`TDW_CONFIG=/absolute/path/to/tdw.conf.json` selects an alternate *complete*
-configuration for disposable tests.
+For direct local development, stop Compose and run `python3 server.py`. The complete global configuration is required; startup fails when it is missing or invalid. `TDW_CONFIG=/path/to/tdw.conf.json` selects an alternate complete configuration for disposable tests.
 
-Create a case, supply the one best-effort case description, upload files with
-optional human descriptions, then process. Upload and processing do not ask an
-AI member to read whole files. A human or member can request a bounded SA action
-in the shared feed. Actions return cited processed-text line ranges. A literal
-match is a search lead, not a verified event or conclusion. Full processed
-documents open read-only in separate tabs and do not enter model context.
+## A case and its feed
+
+Create a case, write the one best-effort case description, upload documents (optional descriptions are human-provided context), and process them. Upload and processing do not ask an AI member to read the source. The first challenge is a provisional case snapshot built together from the user's account and bounded material explicitly surfaced by SA.
+
+The Detective can propose one structured SA action as part of its reply. The feed shows that proposal linked to the Detective turn; the member JSON sets whether it runs automatically or waits for the user's one-click action. SA's result is posted to the shared feed so every member can discuss the same deterministic output. Every search/read query declares `search_unit` as `document` or `page` whenever the action supports both. A document is processed concatenated text; a page is an extracted page. Returned permanent document and page links open read-only text outside model context.
+
+Click the friendly icon on an SA turn to append a deterministic, human-readable view as a TDW feed turn. This is a platform function, not an AI member. The raw SA turn stays the original result. The rendered turn links back to it and is excluded from member evidence context.
+
+Pumbaa observes surfaced feed material and can submit cited questions or provisional interpretations to the separate intake/review queue. The queue does not clutter the main feed. A human can approve, reject, or defer each proposal. Approval appends the human-approved answer to the main feed; Pumbaa cannot approve its own work. Mention `@evidence_synthesist` to ask the separate constrained synthesis member to work only from supplied SA result turns.
 
 ## Component contracts
 
-Every `sa/actions/<name>.json` describes one action's arguments, defaults,
-bounds, result shape, and UI example. Its matching executable
-`sa/actions/<name>` reads a versioned JSON request from stdin and writes a
-versioned JSON result to stdout. An error uses the same envelope and exits
-nonzero. For example:
+Every `sa/actions/<name>.json` defines action arguments, required fields, bounds, examples, results, and optional presentation metadata. Its matching standalone executable reads a versioned JSON request from stdin and writes a versioned JSON result to stdout. Errors use the same envelope and a nonzero exit. You can run an action without TDW, for example:
 
 ```sh
-printf '%s\n' '{"version":1,"case":"Demo_3","args":{"terms":["fall","hip"],"max_gap_lines":1}}' | sa/actions/find-near
+printf '%s\n' '{"version":1,"case":"Demo","args":{"search_unit":"page","terms":["fall","hip"],"whole_word":true,"before":2,"after":2,"offset":0,"limit":20}}' | sa/actions/find-lines
 ```
 
-The generic SA dispatcher validates and invokes these executable contracts.
-The dashboard discovers chat-visible actions from the same contracts. Lifecycle
-actions for case creation, upload, processing, inventory, and document streaming
-are private to TDW's orchestration; an AI member cannot request them. SA's
-processing action runs the five existing stage scripts and preserves the prior
-generation if a stage fails.
+The SA dispatcher discovers, validates, and invokes action programs. The dashboard discovers available public actions, descriptions, and examples from their JSON contracts. Private lifecycle actions handle case creation, deletion, uploads, processing, and bounded document/page streaming. SA's processing action runs the existing five-stage shell pipeline.
 
-Each `ai-staff/*.json` defines a member's identity, prompt, model, subscribed
-events, thread context policy, and permitted public SA requests. Add a valid
-file and restart to enable another member. The Detective is the initial member.
-SA is an independent system, displayed under its SA identity rather than
-configured as an AI member.
+Each `ai-staff/*.json` defines one AI chat member's identity, prompt, model,
+response schema, events, activation, context policy, and permitted requests.
+Add a valid file and restart to register another member. SA remains an
+independent system and appears in the feed under its SA identity; it is not an
+AI member.
 
-The dashboard has case and documents at left, one collapsible group feed in
-the center, and message and SA controls at right. On narrow screens these stack.
-Saved prompts, search snapshots, review labels, source links, and progress remain
-available. Search coverage reports which indexed processed files were searched
-and which could not be searched. The permalink registry retains each processed
-file's ID across reprocessing; the legacy `/file?case=...&file=...` URL redirects
-to the permanent URL. Source coordinates are processed-text lines; original page
-numbers require separate verification.
+## Verification
 
-Existing chat, prompts, search snapshots, reviews, and legacy intake tables
-remain in their SQLite databases. The retired intake page redirects to the
-group feed; old intake turns remain visible but are excluded from new member
-context. The former whole-document SA chat action is unavailable. Read-only
-document tabs still expose the full processed text to the human.
+Run:
 
-## Checks
+```sh
+python3 -B -m unittest discover -s tests -v
+docker compose config
+```
 
-Run `python3 -m unittest discover -s tests -v`. The tests use disposable cases,
-compare standalone and TDW-invoked action results, regress whole-word
-`fall`/`hip` proximity, exercise the five-stage lifecycle and permalink
-stability, and verify temporary action and member discovery. See
-[AUDIT.md](AUDIT.md) for the migration inventory and
-[CHALLENGE_WORKFLOWS.md](CHALLENGE_WORKFLOWS.md) for the evidence challenges.
-The inherited extractor may skip DOC/DOCX or image-only PDFs; processing logs
-and coverage must be reviewed before claiming corpus completeness.
+The fixture tests compare public actions run directly and through the TDW dispatcher; exercise explicit document/page scope, proximity, saved searches, coverage, links, feed presentation, member handoff, and the human review queue. For end-to-end acceptance, build and run Compose on a host with a reachable Ollama service, then test a disposable case through creation, description, upload, processing, search, readable presentation, review, approval, and case deletion. See [AUDIT.md](AUDIT.md) for migration status and [CHALLENGE_WORKFLOWS.md](CHALLENGE_WORKFLOWS.md) for the three evidence investigation procedures.

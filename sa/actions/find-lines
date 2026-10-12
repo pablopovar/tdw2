@@ -3,16 +3,17 @@ import re
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from sa.common import bounded, corpus, digest, document_ref, files, run_action, snippet, source, terms_arg
+from sa.common import bounded, corpus, digest, files, run_action, source, search_unit, source_for_unit, terms_arg, unit_items, unit_ref, unit_snippet, unit_target
 from tdw_config import CONFIG
 
 def main(case, args):
+    unit = search_unit(args)
     terms = terms_arg(args)
     whole_word = args['whole_word']
     if type(whole_word) is not bool: raise ValueError('whole_word must be boolean.')
     offset, limit = bounded(args, 'offset'), bounded(args, 'limit')
     before, after = bounded(args, 'before'), bounded(args, 'after')
-    selected = [source(case, args['file'])] if args.get('file') else files(case)
+    target=unit_target(args,unit); selected = [source_for_unit(case, unit, target)] if target else unit_items(case, unit)
     patterns = {term: re.compile((r'(?<!\w)' + re.escape(term) + r'(?!\w)') if whole_word else re.escape(term), re.IGNORECASE) for term in terms}
     records, counts, total = [], [], 0
     for item in selected:
@@ -22,18 +23,18 @@ def main(case, args):
             matched = [term for term, pattern in patterns.items() if pattern.search(line)]
             if not matched: continue
             if offset <= total < offset+limit:
-                row = snippet(case, item, lines, max(1, number-before), min(len(lines), number+after), sha)
+                row = unit_snippet(case, item, lines, max(1, number-before), min(len(lines), number+after), sha, unit)
                 row.update({'match_line': number, 'matched_terms': matched,
                             'matching_line': line[:CONFIG['sa']['match_line_chars']], 'matching_line_truncated': len(line)>CONFIG['sa']['match_line_chars']})
                 records.append(row)
             total += 1; count += 1
         if count:
-            name = item.relative_to(corpus(case)).as_posix()
-            counts.append({'file': name, **document_ref(case, name), 'matching_lines': count})
-    return {'matching': 'case-insensitive literal OR; one result per matching line',
-            'terms': terms, 'whole_word': whole_word, 'files_searched': len(selected),
-            'total_matching_lines': total, 'files_with_matches': len(counts),
-            'file_counts': counts[:CONFIG['sa']['file_count_preview']], 'file_counts_truncated': len(counts)>CONFIG['sa']['file_count_preview'],
+            counts.append({**unit_ref(case,item,unit), 'matching_lines': count})
+    label = 'documents' if unit == 'document' else 'pages'
+    return {'search_unit':unit,'matching': 'case-insensitive literal OR; one result per matching line',
+            'terms': terms, 'whole_word': whole_word, f'{label}_searched': len(selected),
+            'total_matching_lines': total, f'{label}_with_matches': len(counts),
+            f'{unit}_counts': counts[:CONFIG['sa']['file_count_preview']], f'{unit}_counts_truncated': len(counts)>CONFIG['sa']['file_count_preview'],
             'records': records, 'complete': offset+limit >= total,
             'next_offset': offset+limit if offset+limit < total else None}
 

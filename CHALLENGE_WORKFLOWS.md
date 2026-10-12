@@ -2,109 +2,99 @@
 
 These are investigation procedures, not automatic findings. SA returns deterministic
 source text and coordinates. The human and conversational model decide what a
-passage means. A search hit is not an event, and a missing hit is not proof that
-an event did not occur. Record text is sent to the conversational model only
-when that model is asked to discuss the returned SA result.
+passage means. A search hit is not an event, and a missing hit is not proof of
+absence. Source text enters model context only after a bounded SA result is
+surfaced in the feed.
 
-The current source coordinates are **processed filenames and line numbers**.
-The pipeline has not verified original PDF page numbers. Do not relabel line
-numbers as pages in an answer or report.
+The current source coordinates are processed-text **line numbers**. They are
+not verified original PDF page numbers. A document is concatenated processed
+text; a page is one extracted page. Every unit-flexible action query declares
+`search_unit` as `document` or `page`; actions do not select it implicitly.
 
 ## 1. Locate fall-related entries
 
-Question: “Show every fall-related entry, with its date, source, and passage.”
+Question: “Show the fall-related entries found by these searches, with the date,
+document, page when available, and exact passage.”
 
-1. Run `list-files` through all pages of the file inventory. Note the total
-   searchable files and processing warnings. An uploaded file that did not
-   produce searchable text is outside this search.
-2. Run `start-search` across the case using an explicit vocabulary, for example
-   `{"terms":["fall","falls","fell","found on floor","slid to floor","lowered to floor"],"whole_word":true,"before":3,"after":3,"limit":10}`.
-   The terms are literal OR matches. SA saves the complete hit list once and
-   returns a numbered first batch. Use `search-batch` with the run ID and
-   `next_offset` until `complete=true`; use `search-coverage` if the document
-   list exceeds 100. Record the search request, files searched or skipped, and
-   total matching lines. Broaden the vocabulary as records reveal other wording;
-   each additional query is a separate saved run with its own coverage boundary.
-3. Classify each matching passage as a possible event, background/history,
-   precaution, denial, duplicate, or irrelevant text. Read more with
-   `read-range` when the small context window does not establish meaning.
-4. Produce an entry inventory with exact quoted text and SA's document link and
-   line citation. Put any date stated in the passage in a separate field; do
-   not infer a date from a nearby entry without checking its context.
+1. Run `list-documents` and, when page attribution is needed, `list-pages`.
+   Record searchable totals and processing warnings. An upload that produced
+   no searchable document/page is outside that search.
+2. Run `start-search` with explicit unit and vocabulary, for example:
 
-**Audit gate 1:** The search is fully paginated, the count of processed files
-searched is recorded, the vocabulary is explicit, and every listed entry opens
-to its source passage. Review at least one rejected hit and one included hit
-against the processed file. Label the result “entries found by these searches,”
-not “all falls in the case.”
+   ```json
+   {"search_unit":"page","terms":["fall","falls","fell","found on floor","slid to floor","lowered to floor"],"whole_word":true,"before":3,"after":3,"limit":10}
+   ```
+
+   Terms are literal OR matches. SA saves the full result set and returns a
+   numbered batch. Continue with `search-batch` and `search-coverage`, repeating
+   the same `search_unit`, until results and coverage are complete. Record the
+   exact request and which documents or pages were searched or skipped.
+3. Classify hits as possible event, history, precaution, denial, duplicate, or
+   irrelevant. Use `read-range` with an explicit unit and one matching document
+   or page target to inspect enough surrounding text.
+4. List exact passages with returned source links and citations. Put dates
+   stated in passages in separate fields; do not infer a date from adjacent text.
+
+**Audit gate 1:** Pagination and coverage are complete, the explicit search
+unit and vocabulary are recorded, and each included entry opens to its source.
+Check included and excluded examples. Describe the result as “entries found by
+these searches,” not “all falls in the case.”
 
 ## 2. Reconstruct a fall timeline
 
-Question: “When did the falls and related assessments, notifications,
-interventions, and transfers occur?”
+Question: “Put documented falls and related assessments, notifications,
+interventions, and transfers in chronological order.”
 
-1. Start from the audited entry inventory. For each candidate event, use
-   `read-range` to inspect enough surrounding text to determine whether the
-   event actually happened and whether the date belongs to that event.
-2. Search again with `find-lines` for linked activities and synonyms such as
-   `assessment`, `physician notified`, `family notified`, `neuro checks`,
-   `transfer`, and `hospital`. Constrain to a file when useful, but retain the
-   case-wide search pass for coverage. Paginate all results.
-3. Use `read-ranges` to display up to eight bounded passages together when
-   comparing accounts of the same proposed event. Keep each source's wording,
-   date, time, and line location separate. Do not collapse different events
-   because they share a date or similar language.
-4. Build the timeline with one row per supported event or documented action.
-   Record event time separately from note-entry time. Mark conflicting times,
-   unclear identity, and missing follow-up as unresolved rather than choosing
-   an unsupported account.
+1. Start with the reviewed entry inventory. Use bounded `read-range` calls on
+the explicit document or page unit to confirm that each candidate event and
+date belong together.
+2. Search with `find-lines` using explicit `search_unit` for related terms such
+as `assessment`, `physician notified`, `family notified`, `neuro checks`,
+`transfer`, and `hospital`. Constrain to a document or page when useful; retain
+a case-wide pass for coverage and paginate all results.
+3. Use `read-ranges` to compare bounded passages. Keep each source's wording,
+date, time, and location separate. Do not merge events because they share a
+date or similar wording.
+4. Create one row per supported event or documented action. Separate event
+time from note-entry time. Leave conflicting times, identity, and follow-up
+unresolved where the surfaced evidence does not settle them.
 
-**Audit gate 2:** Every timeline row has a source passage. Each claimed link
-between a fall and later care identifies the supporting record. Conflicts and
-unknown dates remain visible. A second pass checks the timeline against the
-entry inventory so no included event disappears during synthesis.
+**Audit gate 2:** Every row cites a source passage. Every claimed link between
+a fall and later care has its own support. Conflicts and unknown dates stay
+visible. Compare the finished timeline against the entry inventory.
 
 ## 3. Compare the care plan with documented care
 
-Question: “For each fall-risk intervention in the plan, what does the record
-show was done?”
+Question: “For each fall-risk intervention in the care plan, what evidence
+shows whether it was carried out?”
 
-1. Locate plan passages with `find-lines` (for example `care plan`, `fall risk`,
-   `intervention`, and the specific intervention wording discovered). Open the
-   plan with `read-range` to capture the instruction, effective date, revisions,
-   and applicable patient or facility. Treat a proposed or expired plan
-   separately from an operative plan.
-2. Search `find-lines` for each intervention's operational wording and plausible
-   variants across nursing notes and other relevant records. The search terms
-   and file coverage are part of the result. Paginate fully.
-3. Use `read-ranges` to view the exact plan passage beside the candidate
-   performance, nonperformance, or contradictory passage. Compare the dates
-   and circumstances before drawing a relationship.
-4. For each intervention, classify the evidence as **documented performed**,
-   **documented not performed**, **conflicting**, or **not established in the
-   searched records**. Quote and cite both sides. Do not turn lack of a note
-   into proof that care was not delivered.
+1. Locate plan passages with `find-lines` and explicit `search_unit` (for
+example `care plan`, `fall risk`, `intervention`, and discovered wording).
+Read the relevant document/page range for instruction, effective date,
+revisions, and subject. Do not treat a proposed or expired plan as operative.
+2. Search explicitly for each intervention's operational wording and plausible
+variants across relevant records. Preserve the terms, chosen unit, source
+coverage, and pagination.
+3. Use `read-ranges` to compare plan text with candidate performance,
+nonperformance, or contradictory passages, keeping dates and circumstances
+visible.
+4. Classify each intervention as **documented performed**, **documented not
+performed**, **conflicting**, or **not established in the records reviewed**.
+Quote and cite both sides when available. Missing documentation alone does not
+prove care was not delivered.
 
-**Audit gate 3:** A reviewer can open every plan and care passage; each
-classification is consistent with its quoted evidence; the plan was applicable
-at the time; contradictory sources and search limits are shown. Only then is
-an interpretation ready for human review. Approval records a human decision,
-not a claim that the source said more than it did.
+**Audit gate 3:** A reviewer can open each plan and care passage. The plan was
+applicable at the time; each classification matches the surfaced text; search
+limits and contradictory sources remain visible. Human approval records a
+human decision, not an expansion of what the source said.
 
 ## Current audit point
 
-`start-search`, `search-batch`, `find-lines`, and `read-ranges` supply bounded
-evidence for these procedures. The saved search avoids rescanning on each page.
-Existing `list-files`, `read-range`, and permanent document links complete the
-minimal SA toolkit. The procedures still require a human/model investigation;
-the app does not automatically deduplicate events, construct a verified timeline,
-or decide whether care was delivered. Source-page verification, search recall
-for unexpected wording, full-corpus processing coverage, and the separate
-Pumbaa thread map remain open. Do not present these three challenges as solved
-for a case until their audit gates have been run on that case.
-
-A read-only smoke search on the legacy Knowledge corpus searched 576 indexed
-files and found 616 lines matching the six sample fall terms in about 6.4
-seconds. Those lines have **not** been classified as events. The new saved
-search and review ledger must still be exercised on a real case before this
-inventory, timeline, or care comparison can be called complete.
+`start-search`, `search-batch`, `find-lines`, and `read-ranges` provide bounded
+evidence operations. `list-documents`, `list-pages`, `read-range`, and
+permanent document/page links supply inventory and verification. The model and
+human still investigate together; TDW does not automatically deduplicate
+events, verify a timeline, or decide whether care was delivered. Original-page
+verification, retrieval recall for unexpected wording, processing coverage, and
+the evolving Pumbaa map remain audit concerns. Do not call a challenge complete
+for a case until its gate has been checked against surfaced sources.

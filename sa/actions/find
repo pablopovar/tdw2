@@ -3,14 +3,15 @@ import re
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from sa.common import bounded, corpus, digest, document_ref, files, literal_text_arg, run_action, snippet, source
+from sa.common import bounded, corpus, digest, files, literal_text_arg, run_action, source, search_unit, source_for_unit, unit_items, unit_ref, unit_source_key, unit_snippet, unit_target
 from tdw_config import CONFIG
 
 def main(case, args):
+    unit = search_unit(args)
     text = literal_text_arg(args)
     offset, limit = bounded(args, 'offset'), bounded(args, 'limit')
     before, after = bounded(args, 'before'), bounded(args, 'after')
-    selected = [source(case, args['file'])] if args.get('file') else files(case)
+    target=unit_target(args,unit); selected = [source_for_unit(case, unit, target)] if target else unit_items(case, unit)
     pattern = re.compile(re.escape(text), re.IGNORECASE)
     total, records, counts = 0, [], []
     for item in selected:
@@ -19,16 +20,16 @@ def main(case, args):
         for number, line in enumerate(lines, 1):
             for match in pattern.finditer(line):
                 if offset <= total < offset+limit:
-                    row = snippet(case, item, lines, max(1, number-before), min(len(lines), number+after), sha)
+                    row = unit_snippet(case, item, lines, max(1, number-before), min(len(lines), number+after), sha, unit)
                     row.update({'match_line': number, 'match_column': match.start()+1})
                     records.append(row)
                 total += 1; count += 1
         if count:
-            name = item.relative_to(corpus(case)).as_posix()
-            counts.append({'file': name, **document_ref(case, name), 'occurrences': count})
-    return {'matching': 'case-insensitive literal substring; each occurrence counted once',
-            'files_searched': len(selected), 'total_occurrences': total,
-            'file_counts': counts[:CONFIG['sa']['file_count_preview']], 'file_counts_truncated': len(counts)>CONFIG['sa']['file_count_preview'],
+            counts.append({**unit_ref(case,item,unit), 'occurrences': count})
+    label = 'documents' if unit == 'document' else 'pages'
+    return {'search_unit':unit,'matching': 'case-insensitive literal substring; each occurrence counted once',
+            f'{label}_searched': len(selected), 'total_occurrences': total,
+            f'{unit}_counts': counts[:CONFIG['sa']['file_count_preview']], f'{unit}_counts_truncated': len(counts)>CONFIG['sa']['file_count_preview'],
             'records': records, 'complete': offset+limit >= total,
             'next_offset': offset+limit if offset+limit < total else None}
 

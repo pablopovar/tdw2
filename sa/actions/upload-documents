@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+import re
+import shutil
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from sa.common import case_path, run_action
+from tdw_config import CONFIG
+
+
+def valid_name(name):
+    return (isinstance(name, str) and name and name == Path(name).name and '\\' not in name and
+            not any(ord(ch) < 32 for ch in name) and not name.startswith('.') and
+            name != CONFIG['sa']['excluded_filename'] and
+            Path(name).suffix.lower() in CONFIG['uploads']['extensions'])
+
+
+def main(case, args):
+    items = args.get('documents')
+    if (not isinstance(items, list) or not 1 <= len(items) <= CONFIG['uploads']['batch_limit'] or
+            any(not isinstance(item, dict) or set(item) != {'name', 'transfer_id'} for item in items)):
+        raise ValueError(f'Provide 1 to {CONFIG["uploads"]["batch_limit"]} transferred documents.')
+    if len({item['name'] for item in items}) != len(items):
+        raise ValueError('The upload batch contains duplicate document names.')
+    base = case_path(case)
+    upload_dir = base / CONFIG['paths']['case_uploads']
+    prepared = []
+    for item in items:
+        name, transfer_id = item['name'], item['transfer_id']
+        if not valid_name(name): raise ValueError(f'Invalid upload filename: {name!r}.')
+        if not isinstance(transfer_id, str) or not re.fullmatch(r'[a-f0-9]{32}', transfer_id):
+            raise ValueError('Invalid upload transfer ID.')
+        transfer = Path(CONFIG['sa']['transfer_dir']) / transfer_id
+        target = upload_dir / name
+        if transfer.is_symlink() or not transfer.is_file(): raise ValueError(f'Upload transfer not found for {name}.')
+        size = transfer.stat().st_size
+        if not 0 < size <= CONFIG['server']['upload_limit_bytes']:
+            raise ValueError(f'Upload size is outside the allowed range for {name}.')
+        if target.exists(): raise ValueError(f'An uploaded document named {name} already exists.')
+        prepared.append((name, transfer, target, size))
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    created = []
+    try:
+        for name, transfer, target, size in prepared:
+            with target.open('xb') as output, transfer.open('rb') as source:
+                created.append(target)
+                shutil.copyfileobj(source, output, CONFIG['server']['upload_chunk_bytes'])
+    except Exception:
+        for target in created: target.unlink(missing_ok=True)
+        raise
+    finally:
+        for _, transfer, _, _ in prepared: transfer.unlink(missing_ok=True)
+    records = [{'document': name, 'bytes': size} for name, _, _, size in prepared]
+    return {'uploaded_documents': len(records), 'documents': records,
+            'total_bytes': sum(record['bytes'] for record in records), 'processed': False}
+
+
+if __name__ == '__main__': run_action(main)

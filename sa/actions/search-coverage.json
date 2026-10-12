@@ -2,26 +2,38 @@
   "version": 1,
   "name": "search-coverage",
   "visibility": "chat",
-  "description": "Page through saved-search document coverage.",
+  "description": "Page through source coverage for a saved search and assert its document or page unit.",
   "args": {
     "fields": {
       "run_id": {
         "type": "string",
         "required": true
+      },
+      "search_unit": {
+        "type": "string",
+        "enum": [
+          "document",
+          "page"
+        ],
+        "required": true
       }
     },
     "optional": {
-      "offset": "integer",
-      "limit": "integer"
+      "offset": {
+        "type": "integer",
+        "required": true
+      },
+      "limit": {
+        "type": "integer",
+        "required": true
+      }
     },
-    "defaults": {
-      "offset": 0,
-      "limit": 100
-    },
+    "defaults": {},
     "example": {
-      "run_id": "paste-run-id",
+      "search_unit": "document",
+      "run_id": "00000000000000000000000000000000",
       "offset": 0,
-      "limit": 100
+      "limit": 20
     },
     "bounds": {
       "offset": {
@@ -36,7 +48,62 @@
   },
   "result": {
     "records": "array",
-    "total_documents": "integer"
+    "search_unit": "string",
+    "total_sources": "integer"
   },
-  "notify_members": false
+  "notify_members": false,
+  "presentation": {
+    "title": "Page through source coverage for a saved search and assert its document or page unit.",
+    "labels": {
+      "version": "Protocol version",
+      "status": "Status",
+      "case": "Case",
+      "action": "Action",
+      "request": "Request",
+      "args": "Parameters",
+      "record": "Returned material",
+      "records": "Results",
+      "documents_found": "Documents found",
+      "total": "Total",
+      "total_occurrences": "Occurrences",
+      "total_matching_lines": "Matching lines",
+      "total_proximity_pairs": "Nearby term pairs",
+      "matching_line": "Matching passage",
+      "matched_terms": "Matched terms",
+      "term_locations": "Term locations",
+      "start": "Start line",
+      "end": "End line",
+      "text": "Returned text",
+      "citation": "Source location",
+      "permalink": "Open source",
+      "sha256": "Content checksum",
+      "complete": "Complete",
+      "next_offset": "Next result offset",
+      "next_line": "Next line",
+      "text_truncated": "Text truncated",
+      "whole_word": "Whole-word matching",
+      "matching": "Matching rule",
+      "scope": "Search scope",
+      "terms": "Search terms",
+      "bytes": "Bytes",
+      "offset": "Offset",
+      "limit": "Limit",
+      "run_id": "Search run",
+      "search_unit": "Search unit",
+      "document": "Document",
+      "page": "Page in document",
+      "page_number": "Page number",
+      "document_id": "Document link ID",
+      "page_id": "Page link ID",
+      "documents_searched": "Documents searched",
+      "pages_searched": "Pages searched",
+      "documents_with_matches": "Documents with matches",
+      "pages_with_matches": "Pages with matches",
+      "pages_found": "Pages found",
+      "document_counts": "Document counts",
+      "page_counts": "Page counts",
+      "source_coverage": "Source coverage",
+      "sources_not_searched": "Documents or pages not searched"
+    }
+  }
 }

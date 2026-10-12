@@ -3,7 +3,7 @@ services:
     build: .
     image: tdw2:local
     init: true
-    restart: unless-stopped
+#    restart: unless-stopped
     network_mode: host
     user: "${TDW_UID}:${TDW_GID}"
     read_only: true
@@ -11,6 +11,7 @@ services:
       - /tmp:mode=1777
     volumes:
       - ./workspace:/app/workspace
+      - ./logs:/app/logs
       - ./config/tdw.conf.json:/app/config/tdw.conf.json:ro
     healthcheck:
       test:

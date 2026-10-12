@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "name": "page-chunk",
+  "visibility": "internal",
+  "description": "Return bounded bytes for a read-only extracted page permalink.",
+  "args": {
+    "fields": {
+      "page_id": {
+        "type": "string",
+        "required": true
+      },
+      "offset": {
+        "type": "integer",
+        "required": true
+      },
+      "length": {
+        "type": "integer",
+        "required": true
+      }
+    },
+    "defaults": {},
+    "bounds": {
+      "offset": {
+        "min": 0,
+        "max": 10000000000
+      },
+      "length": {
+        "min": 1,
+        "max": 65536
+      }
+    },
+    "example": {
+      "page_id": "00000000000000000000000000000000",
+      "offset": 0,
+      "length": 65536
+    }
+  },
+  "result": {
+    "page": "string",
+    "content_base64": "string",
+    "next_offset": "integer|null",
+    "complete": "boolean"
+  }
+}

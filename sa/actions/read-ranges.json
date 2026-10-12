@@ -2,9 +2,17 @@
   "version": 1,
   "name": "read-ranges",
   "visibility": "chat",
-  "description": "Read two to eight bounded ranges together.",
+  "description": "Read explicit bounded line ranges from selected documents or pages.",
   "args": {
     "fields": {
+      "search_unit": {
+        "type": "string",
+        "enum": [
+          "document",
+          "page"
+        ],
+        "required": true
+      },
       "ranges": {
         "type": "array",
         "required": true
@@ -13,16 +21,12 @@
     "optional": {},
     "defaults": {},
     "example": {
+      "search_unit": "page",
       "ranges": [
         {
-          "file": "plan.txt",
+          "page_id": "00000000000000000000000000000000",
           "start": 1,
-          "end": 40
-        },
-        {
-          "file": "notes.txt",
-          "start": 1,
-          "end": 40
+          "end": 30
         }
       ]
     },
@@ -39,10 +43,69 @@
     "range_count_min": 2,
     "range_count_max": 8,
     "max_total_lines": 400,
-    "max_span_lines": 200
+    "max_span_lines": 200,
+    "unit_field": "search_unit",
+    "unit_target_fields": {
+      "document": "document",
+      "page": "page_id"
+    }
   },
   "result": {
     "records": "array"
   },
-  "notify_members": true
+  "notify_members": true,
+  "presentation": {
+    "title": "Read explicit bounded line ranges from selected documents or pages.",
+    "labels": {
+      "version": "Protocol version",
+      "status": "Status",
+      "case": "Case",
+      "action": "Action",
+      "request": "Request",
+      "args": "Parameters",
+      "record": "Returned material",
+      "records": "Results",
+      "documents_found": "Documents found",
+      "total": "Total",
+      "total_occurrences": "Occurrences",
+      "total_matching_lines": "Matching lines",
+      "total_proximity_pairs": "Nearby term pairs",
+      "matching_line": "Matching passage",
+      "matched_terms": "Matched terms",
+      "term_locations": "Term locations",
+      "start": "Start line",
+      "end": "End line",
+      "text": "Returned text",
+      "citation": "Source location",
+      "permalink": "Open source",
+      "sha256": "Content checksum",
+      "complete": "Complete",
+      "next_offset": "Next result offset",
+      "next_line": "Next line",
+      "text_truncated": "Text truncated",
+      "whole_word": "Whole-word matching",
+      "matching": "Matching rule",
+      "scope": "Search scope",
+      "terms": "Search terms",
+      "bytes": "Bytes",
+      "offset": "Offset",
+      "limit": "Limit",
+      "run_id": "Search run",
+      "document": "Document",
+      "page": "Page in document",
+      "page_number": "Page number",
+      "document_id": "Document link ID",
+      "page_id": "Page link ID",
+      "search_unit": "Search unit",
+      "documents_searched": "Documents searched",
+      "pages_searched": "Pages searched",
+      "documents_with_matches": "Documents with matches",
+      "pages_with_matches": "Pages with matches",
+      "pages_found": "Pages found",
+      "document_counts": "Document counts",
+      "page_counts": "Page counts",
+      "source_coverage": "Source coverage",
+      "sources_not_searched": "Documents or pages not searched"
+    }
+  }
 }

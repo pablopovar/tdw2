@@ -2,25 +2,28 @@
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from sa.common import bounded, run_action, search_connection
+from sa.common import bounded, run_action, search_connection, search_unit
 from sa.action_lib.search_store import summary
 
 def main(case, args):
+    unit=search_unit(args)
     run_id = args.get('run_id')
     overview = summary(case, run_id)
+    if overview['search_unit']!=unit: raise ValueError('Requested search unit does not match the saved search.')
     offset = bounded(args, 'offset')
     limit = bounded(args, 'limit')
     with search_connection() as db:
         total = db.execute('SELECT COUNT(*) FROM search_files WHERE run_id=?', (run_id,)).fetchone()[0]
-        rows = db.execute('SELECT file,status,bytes,sha256,error FROM search_files WHERE run_id=? ORDER BY file LIMIT ? OFFSET ?',
+        rows = db.execute('SELECT file,status,error FROM search_files WHERE run_id=? ORDER BY file LIMIT ? OFFSET ?',
                           (run_id, limit, offset)).fetchall()
-    return {'run_id': run_id, 'files_searched': overview['files_searched'],
+    label='documents' if unit=='document' else 'pages'
+    return {'run_id': run_id,'search_unit':unit, f'{label}_searched':overview[f'{label}_searched'],
             'total_matching_lines': overview['total_matching_lines'],
-            'files_with_matches': overview['files_with_matches'],
-            'files_skipped': overview['files_skipped'], 'total_documents': total,
-            'records': [dict(row) for row in rows], 'offset': offset, 'limit': limit,
+            f'{label}_with_matches': overview[f'{label}_with_matches'],
+            'sources_not_searched': overview['sources_not_searched'], 'total_sources': total,
+            'records': [{('document' if unit=='document' else 'page_id'):row['file'],'status':row['status'],'error':row['error']} for row in rows], 'offset': offset, 'limit': limit,
             'complete': offset+limit >= total,
             'next_offset': offset+limit if offset+limit < total else None,
-            'coverage_note': 'Only indexed processed text is covered. Verify uploads separately.'}
+            'coverage_note':f"Coverage is limited to the explicitly selected {unit} unit in the saved search."}
 
 if __name__ == '__main__': run_action(main)

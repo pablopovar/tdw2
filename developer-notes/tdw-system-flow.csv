@@ -1,0 +1,18 @@
+id,from,to,flow_type,trigger,what_moves,visible_where,decision_authority,status,notes
+1,Human,Group thread,message,Human starts or steers a challenge,Question or direction,Main feed,Human,agreed,Humans may have different roles and clearance levels
+2,Group thread,Timon,turn,Human message needs a response,Current challenge and relevant surfaced context,Main feed,Timon,agreed,Timon investigates with the human
+3,Timon,Group thread,message,Timon responds,Interpretation or proposed next step,Main feed,None,agreed,Interpretation remains distinct from record evidence
+4,Human,Gladys,action request,Human asks for a deterministic search or read,SA action and arguments,Main feed,Human,agreed,Request and initiator are recorded
+5,Timon,Gladys,action request,Timon pursues a lead,SA action and arguments,Main feed,Timon,agreed,Request and initiator are recorded
+6,Gladys,Group thread,action result,SA action completes,Deterministic result with source locations,Main feed,None,agreed,Result is visible to humans and AI specialists
+7,Group thread,Timon,turn,SA result arrives,Result plus relevant conversation context,Main feed,Timon,agreed,Timon may discuss the result and continue the challenge
+8,Group thread,Pumbaa,observation,A new turn is recorded,Surfaced results plus member interpretations and human decisions,Inspectible event history,None,agreed,Pumbaa recognizes speaker and origin; its own earlier output is not new evidence
+9,Pumbaa,Case map,internal update,Pumbaa incorporates a turn,Structured inventory and evolving interpretations,Inspectible map,None,agreed,Map entries link back to the turns and source results they rely on
+10,Pumbaa,Human review queue,submission,Pumbaa has a proposed resolution,Interpretation with support limits and provenance,Review queue,None,agreed,Pumbaa submits but cannot approve
+11,Pumbaa,Human review queue,submission,Pumbaa needs human input,Clarification request with context and provenance,Review queue,None,agreed,Questions are allowed; do not prune branches before observing them
+12,Human review queue,Human,review request,An item awaits a decision,Proposed interpretation or clarification request,Review queue,Human,agreed,The human may inspect the supporting path
+13,Human,Human review queue,decision,Human reviews an item,Approval correction rejection answer or deferral,Review queue,Human,agreed,Decision and author are retained
+14,Human review queue,Group thread,publication,A human approves an answer or interpretation,Approved item and human decision,Main feed,Human,agreed,Approval does not turn an interpretation into source-record evidence
+15,Group thread,Pumbaa,observation,A human decision is published,Decision and its provenance,Inspectible event history,None,agreed,Pumbaa updates its map without treating its prior proposal as independent evidence
+16,Pumbaa,Gladys,action request,Pumbaa wants to verify an interpretation,SA action and arguments,None,None,prohibited initially,Pumbaa cannot initiate SA queries in the initial version
+17,Pumbaa,Group thread,message,Pumbaa identifies a finding or lack of one,Background report,Main feed,None,open,Whether Pumbaa posts directly to the main feed remains to be decided

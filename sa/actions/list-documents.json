@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "name": "list-documents",
+  "visibility": "chat",
+  "description": "List processed documents and their stable read-only links.",
+  "args": {
+    "fields": {
+      "offset": {
+        "type": "integer",
+        "required": true
+      },
+      "limit": {
+        "type": "integer",
+        "required": true
+      }
+    },
+    "defaults": {},
+    "bounds": {
+      "offset": {
+        "min": 0,
+        "max": 10000000
+      },
+      "limit": {
+        "min": 1,
+        "max": 100
+      }
+    },
+    "example": {
+      "offset": 0,
+      "limit": 100
+    }
+  },
+  "result": {
+    "search_unit": "document",
+    "records": "array",
+    "documents_available": "integer"
+  },
+  "presentation": {
+    "title": "List processed documents and their stable read-only links.",
+    "labels": {
+      "records": "Documents",
+      "document": "Document",
+      "permalink": "Open source",
+      "bytes": "Size",
+      "complete": "Complete",
+      "next_offset": "Next document offset",
+      "page": "Page in document",
+      "page_number": "Page number",
+      "document_id": "Document link ID",
+      "page_id": "Page link ID",
+      "search_unit": "Search unit",
+      "documents_with_matches": "Documents with matches",
+      "pages_with_matches": "Pages with matches",
+      "documents_found": "Documents found",
+      "pages_found": "Pages found",
+      "document_counts": "Document counts",
+      "page_counts": "Page counts",
+      "source_coverage": "Source coverage",
+      "sources_not_searched": "Documents or pages not searched",
+      "documents_available": "Documents available",
+      "pages_available": "Pages available"
+    }
+  }
+}

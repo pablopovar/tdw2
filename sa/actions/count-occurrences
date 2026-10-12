@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+import re,sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+from sa.common import bounded,literal_text_arg,run_action,search_unit,source_for_unit,unit_items,unit_ref,unit_target
+
+def main(case,args):
+    unit=search_unit(args);needle=literal_text_arg(args);pattern=re.compile(re.escape(needle),re.IGNORECASE)
+    target=unit_target(args,unit);items=[source_for_unit(case,unit,target)] if target else unit_items(case,unit);records=[]
+    for item in items:
+        count=sum(len(pattern.findall(line)) for line in item.read_text(encoding='utf-8',errors='replace').splitlines())
+        if count: records.append({**unit_ref(case,item,unit),'occurrences':count})
+    label='documents' if unit=='document' else 'pages'
+    records.sort(key=lambda row:(-row['occurrences'],row[unit].casefold()))
+    offset=bounded(args,'offset');limit=bounded(args,'limit')
+    return {'search_unit':unit,'term':needle,'matching':'Case-insensitive literal substring; each occurrence counted once.',
+            f'{label}_searched':len(items),f'{label}_with_matches':len(records),'records':records[offset:offset+limit],
+            'complete':offset+limit>=len(records),'next_offset':offset+limit if offset+limit<len(records) else None}
+
+if __name__=='__main__':run_action(main)

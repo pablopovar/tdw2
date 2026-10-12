@@ -5,14 +5,16 @@
   "description": "Resolve an indexed processed filename to its immutable permalink.",
   "args": {
     "fields": {
-      "file": {
+      "document": {
         "type": "string",
         "required": true
       }
     },
     "optional": {},
     "defaults": {},
-    "example": {},
+    "example": {
+      "document": "example.txt"
+    },
     "bounds": {}
   },
   "result": {

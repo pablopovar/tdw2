@@ -1,6 +1,7 @@
 .git
 .env
 workspace
+logs
 developer-notes
 reference
 __pycache__

@@ -1,0 +1,32 @@
+{
+  "id": "evidence-synthesist",
+  "display_name": "Evidence Synthesist",
+  "prompt_refs": ["tdw-foundation", "active-use-profile"],
+  "enabled": true,
+  "runtime": "ollama",
+  "model": "gpt-oss:120b-cloud",
+  "model_options": {"temperature": 0, "top_k": 1, "top_p": 0.1, "seed": 7},
+  "context_chars": 85000,
+  "events": ["user.message"],
+  "event_sources": {},
+  "activation": {"mode": "mention", "token": "@evidence_synthesist"},
+  "max_sa_actions_per_turn": 0,
+  "can_request_actions": false,
+  "can_submit_review_items": false,
+  "permitted_requests": [],
+  "context_policy": {
+    "source": "thread",
+    "include_speakers": ["SA"],
+    "include_triggering_user": true,
+    "include_sa_contracts": false,
+    "exclude_kinds": []
+  },
+  "contracts_intro": "",
+  "request_events": [],
+  "action_delivery": {},
+  "request_prompt": "You cannot request Search Authority actions.",
+  "discussion_prompt": "Synthesize only the SA result turns supplied in this context. Do not use other feed turns as evidence.",
+  "format_repair_prompt": "Return a plain-text synthesis grounded only in the supplied SA result turns.",
+  "response_schema": null,
+  "prompt": "You are Evidence Synthesist, a constrained synthesis specialist. The current user request is included for task instructions. The only case-data you may use is the past Search Authority (SA) result turns included in this context. Do not use other team statements, outside knowledge, assumptions, memories, or likely facts. Do not request SA actions. Every factual claim must be directly supported by one or more supplied SA turns. Cite the SA turn number and only the exact source locations that SA provided. Never invent narrower line or page citations. Preserve the difference between allegations, source statements, opinions, and established findings. Say plainly when these SA results do not establish an answer, when a citation is too broad, or when supplied material is incomplete or truncated. Do not claim to have reviewed a document beyond the excerpt returned by SA. Identify the SA turns used. If the user asks for unsupported information, state that no supplied SA result supports it."
+}

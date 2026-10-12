@@ -2,29 +2,48 @@
   "version": 1,
   "name": "word-context",
   "visibility": "chat",
-  "description": "Find literal occurrences with surrounding lines.",
+  "description": "Find literal occurrences in the explicitly selected documents or pages with requested surrounding lines.",
   "args": {
     "fields": {
       "text": {
         "type": "string",
         "required": true
+      },
+      "search_unit": {
+        "type": "string",
+        "enum": [
+          "document",
+          "page"
+        ],
+        "required": true
       }
     },
     "optional": {
-      "offset": "integer",
-      "limit": "integer",
-      "before": "integer",
-      "after": "integer",
-      "file": "string"
+      "offset": {
+        "type": "integer",
+        "required": true
+      },
+      "limit": {
+        "type": "integer",
+        "required": true
+      },
+      "before": {
+        "type": "integer",
+        "required": true
+      },
+      "after": {
+        "type": "integer",
+        "required": true
+      },
+      "document": "string",
+      "page_id": "string"
     },
-    "defaults": {
+    "defaults": {},
+    "example": {
+      "search_unit": "page",
+      "text": "fall",
       "offset": 0,
       "limit": 20,
-      "before": 5,
-      "after": 5
-    },
-    "example": {
-      "text": "CPR",
       "before": 5,
       "after": 5
     },
@@ -46,11 +65,71 @@
         "max": 20
       }
     },
-    "text_max_chars": 500
+    "text_max_chars": 500,
+    "unit_field": "search_unit",
+    "unit_target_fields": {
+      "document": "document",
+      "page": "page_id"
+    }
   },
   "result": {
     "total_occurrences": "integer",
-    "records": "array"
+    "records": "array",
+    "search_unit": "string"
   },
-  "notify_members": true
+  "notify_members": true,
+  "presentation": {
+    "title": "Find literal occurrences in the explicitly selected documents or pages with requested surrounding lines.",
+    "labels": {
+      "version": "Protocol version",
+      "status": "Status",
+      "case": "Case",
+      "action": "Action",
+      "request": "Request",
+      "args": "Parameters",
+      "record": "Returned material",
+      "records": "Results",
+      "documents_found": "Documents found",
+      "total": "Total",
+      "total_occurrences": "Occurrences",
+      "total_matching_lines": "Matching lines",
+      "total_proximity_pairs": "Nearby term pairs",
+      "matching_line": "Matching passage",
+      "matched_terms": "Matched terms",
+      "term_locations": "Term locations",
+      "start": "Start line",
+      "end": "End line",
+      "text": "Returned text",
+      "citation": "Source location",
+      "permalink": "Open source",
+      "sha256": "Content checksum",
+      "complete": "Complete",
+      "next_offset": "Next result offset",
+      "next_line": "Next line",
+      "text_truncated": "Text truncated",
+      "whole_word": "Whole-word matching",
+      "matching": "Matching rule",
+      "scope": "Search scope",
+      "terms": "Search terms",
+      "bytes": "Bytes",
+      "offset": "Offset",
+      "limit": "Limit",
+      "run_id": "Search run",
+      "search_unit": "Search unit",
+      "document": "Document",
+      "page": "Page in document",
+      "page_number": "Page number",
+      "document_id": "Document link ID",
+      "page_id": "Page link ID",
+      "documents_searched": "Documents searched",
+      "pages_searched": "Pages searched",
+      "documents_with_matches": "Documents with matches",
+      "pages_with_matches": "Pages with matches",
+      "pages_found": "Pages found",
+      "document_counts": "Document counts",
+      "page_counts": "Page counts",
+      "source_coverage": "Source coverage",
+      "sources_not_searched": "Documents or pages not searched"
+    }
+  }
 }

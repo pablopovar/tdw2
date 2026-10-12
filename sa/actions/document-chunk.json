@@ -8,16 +8,23 @@
       "document_id": {
         "type": "string",
         "required": true
+      },
+      "offset": {
+        "type": "integer",
+        "required": true
+      },
+      "length": {
+        "type": "integer",
+        "required": true
       }
     },
-    "optional": {
-      "offset": "integer",
-      "length": "integer"
+    "optional": {},
+    "defaults": {},
+    "example": {
+      "document_id": "00000000000000000000000000000000",
+      "offset": 0,
+      "length": 65536
     },
-    "defaults": {
-      "offset": 0
-    },
-    "example": {},
     "bounds": {
       "offset": {
         "min": 0,

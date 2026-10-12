@@ -14,6 +14,14 @@ CASES = config_path('cases')
 SEARCH_DB = config_path('sa_search_db')
 
 
+def is_case_workspace(place):
+    """Return true only for a case created through SA's canonical intake scaffold."""
+    return (place.is_dir() and not place.is_symlink() and
+            (place / 'README.txt').is_file() and
+            (place / CONFIG['paths']['case_uploads']).is_dir() and
+            (place / CONFIG['paths']['case_processing']).is_dir())
+
+
 def processing_environment():
     mapping = {'case_uploads': 'TDW_CASE_UPLOADS', 'case_notes': 'TDW_CASE_NOTES',
                'case_processing': 'TDW_CASE_PROCESSING', 'case_incoming': 'TDW_CASE_INCOMING',
@@ -30,7 +38,7 @@ def case_path(case):
     if not isinstance(case, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', case) or len(case) > CONFIG['chat']['case_name_max_chars']:
         raise ValueError('Invalid case name.')
     place = CASES / case
-    if place.is_symlink() or not place.is_dir():
+    if not is_case_workspace(place):
         raise ValueError('Case does not exist.')
     return place
 
@@ -49,6 +57,81 @@ def files(case):
         candidates = list(base.rglob(CONFIG['sa']['index_fallback_glob'])) if base.exists() else []
     return sorted(p for p in candidates if p.is_file() and p.name != CONFIG['sa']['excluded_filename']
                   and p.resolve().is_relative_to(base.resolve()) and not p.is_symlink())
+
+
+def pages(case):
+    base = case_path(case) / CONFIG['paths']['case_extracted']
+    return sorted(p for p in base.glob('*.txt') if p.is_file() and p.name != CONFIG['sa']['excluded_filename']
+                  and not p.is_symlink()) if base.exists() else []
+
+
+def search_unit(args):
+    unit = args.get('search_unit')
+    if unit not in {'document','page'}:
+        raise ValueError("Set search_unit to 'document' or 'page'.")
+    return unit
+
+
+def unit_items(case, unit):
+    if unit == 'document': return files(case)
+    if unit == 'page': return pages(case)
+    raise ValueError("Set search_unit to 'document' or 'page'.")
+
+
+def unit_target(args, unit):
+    return args.get('document') if unit == 'document' else args.get('page_id')
+
+
+def source_for_unit(case, unit, name):
+    if unit == 'document': return source(case, name)
+    if unit != 'page': raise ValueError("Set search_unit to 'document' or 'page'.")
+    return page_for_permalink(case, name)
+
+
+def unit_ref(case, item, unit):
+    if unit == 'document':
+        name = item.relative_to(corpus(case)).as_posix()
+        return {'document':name, **document_ref(case,name)}
+    if unit != 'page': raise ValueError("Set search_unit to 'document' or 'page'.")
+    match = re.fullmatch(r'(.+)__page-(\d+)\.txt',item.name)
+    if not match: raise ValueError('Indexed page filename does not identify its source document and page number.')
+    ids = sync_page_permalinks(case)
+    page_id = ids.get(item.name)
+    if not page_id: raise ValueError('No permanent link for this page.')
+    prefix = CONFIG['sa']['document_url_prefix'].rstrip('/')
+    return {'page_id':page_id,'permalink':f'{prefix}/{case}/pages/{page_id}',
+            'page_number':int(match.group(2))}
+
+
+def sync_page_permalinks(case):
+    location = registry_path(case)
+    location.parent.mkdir(parents=True,exist_ok=True)
+    with sqlite3.connect(location) as db:
+        db.execute('CREATE TABLE IF NOT EXISTS pages (page_id TEXT PRIMARY KEY, source_key TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
+        for item in pages(case):
+            db.execute('INSERT OR IGNORE INTO pages(page_id,source_key) VALUES(?,?)',(uuid.uuid4().hex,item.name))
+        return {row[1]:row[0] for row in db.execute('SELECT page_id,source_key FROM pages')}
+
+
+def page_for_permalink(case, page_id):
+    if not isinstance(page_id,str) or not re.fullmatch(r'[a-f0-9]{32}',page_id): raise ValueError('Invalid page link.')
+    location=registry_path(case)
+    if not location.exists(): sync_page_permalinks(case)
+    with sqlite3.connect(location) as db:
+        row=db.execute('SELECT source_key FROM pages WHERE page_id=?',(page_id,)).fetchone()
+    if not row: raise ValueError('Page link not found in this case.')
+    candidate=case_path(case)/CONFIG['paths']['case_extracted']/row[0]
+    if candidate in pages(case): return candidate
+    history=case_path(case)/CONFIG['paths']['case_history']
+    pattern=f"*/{CONFIG['paths']['case_processing']}/{CONFIG['paths']['case_extracted']}/{row[0]}"
+    candidates=sorted(history.glob(pattern))
+    if candidates:return candidates[-1]
+    raise ValueError('The processed page is not currently available.')
+
+
+def unit_source_key(case,item,unit):
+    if unit=='document': return item.relative_to(corpus(case)).as_posix()
+    return sync_page_permalinks(case).get(item.name)
 
 
 def source(case, name):
@@ -103,9 +186,6 @@ def document_for_permalink(case, document_id):
         raise ValueError('The processed document is not currently available.')
 
 
-_MISSING = object()
-
-
 def action_contract():
     manifest = Path(sys.argv[0] + '.json')
     if not manifest.is_file(): raise ValueError('This SA action has no JSON contract.')
@@ -128,18 +208,37 @@ def validate_action_args(contract, args):
                                  'integer': type(args[name]) is int,
                                  'object': isinstance(args[name], dict)}.get(declared, False):
             raise ValueError(f"SA action {contract['name']}: invalid {name}.")
+        if name in args and isinstance(field,dict) and 'enum' in field and args[name] not in field['enum']:
+            raise ValueError(f"SA action {contract['name']}: {name} must be one of {', '.join(field['enum'])}.")
+    for name, bound in contract['args'].get('bounds', {}).items():
+        if name not in args:
+            continue
+        value = args[name]
+        minimum, maximum = bound.get('min'), bound.get('max')
+        if type(value) is not int or type(minimum) is not int or type(maximum) is not int or not minimum <= value <= maximum:
+            raise ValueError(f"SA action {contract['name']}: {name} must be an integer from {minimum} to {maximum}.")
+    unit_name=contract['args'].get('unit_field')
+    unit_targets=contract['args'].get('unit_target_fields')
+    if unit_name:
+        unit=args.get(unit_name)
+        if unit not in unit_targets:
+            raise ValueError(f"SA action {contract['name']} must explicitly select a supported search unit.")
+        selected=[key for key in unit_targets.values() if key in args]
+        if len(selected)>1 or (selected and selected[0]!=unit_targets[unit]):
+            raise ValueError(f"SA action {contract['name']} source selector does not match {unit_name}.")
+        if contract['args'].get('unit_target_required') and not selected:
+            raise ValueError(f"SA action {contract['name']} requires a source selector for {unit}.")
     unknown = set(args) - set(fields)
     if unknown:
         raise ValueError(f"SA action {contract['name']}: unknown argument {sorted(unknown)[0]}.")
 
 
-def bounded(args, key, *, low=None, high=None, default=_MISSING):
+def bounded(args, key, *, low=None, high=None):
     spec = action_contract()['args']
     bound = spec['bounds'][key]
     minimum = max(bound['min'], low) if low is not None else bound['min']
     maximum = min(bound['max'], high) if high is not None else bound['max']
-    fallback = spec['defaults'].get(key, _MISSING) if default is _MISSING else default
-    value = args.get(key, fallback)
+    value = args.get(key)
     if type(value) is not int or not minimum <= value <= maximum:
         raise ValueError(f'{key} must be an integer from {minimum} to {maximum}.')
     return value
@@ -173,6 +272,17 @@ def snippet(case, item, lines, start, end, digest):
             'text': text, 'text_truncated': text != original}
 
 
+def unit_snippet(case,item,lines,start,end,content_digest,unit):
+    ref=unit_ref(case,item,unit)
+    if unit=='document':
+        cite=f"[{ref['document']}:L{start}-L{end}]"
+    else:
+        cite=f"[Page {ref['page_number']} (link {ref['page_id']}):L{start}-L{end}]"
+    original='\n'.join(lines[start-1:end]);text=original[:CONFIG['sa']['snippet_chars']]
+    return {**ref,'start':start,'end':end,'citation':cite,'sha256':content_digest,
+            'text':text,'text_truncated':text!=original}
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -184,6 +294,7 @@ def search_connection():
     db.executescript('''CREATE TABLE IF NOT EXISTS search_runs (
         run_id TEXT PRIMARY KEY, case_name TEXT NOT NULL, terms TEXT NOT NULL,
         whole_word INTEGER NOT NULL, before_lines INTEGER NOT NULL, after_lines INTEGER NOT NULL,
+        search_unit TEXT NOT NULL DEFAULT 'document',
         created REAL NOT NULL, files_searched INTEGER NOT NULL DEFAULT 0,
         files_skipped TEXT NOT NULL DEFAULT '[]', total_hits INTEGER NOT NULL DEFAULT 0,
         files_with_hits INTEGER NOT NULL DEFAULT 0);
@@ -197,6 +308,9 @@ def search_connection():
         CREATE TABLE IF NOT EXISTS search_files (
         run_id TEXT NOT NULL, file TEXT NOT NULL, status TEXT NOT NULL,
         bytes INTEGER, sha256 TEXT, error TEXT, PRIMARY KEY(run_id,file));''')
+    columns={row[1] for row in db.execute('PRAGMA table_info(search_runs)')}
+    if 'search_unit' not in columns:
+        db.execute("ALTER TABLE search_runs ADD COLUMN search_unit TEXT NOT NULL DEFAULT 'document'")
     return db
 
 
@@ -217,7 +331,7 @@ def read_request():
             raise ValueError('Nested SA action does not match the outer action.')
         args = args['args']
     validate_action_args(contract, args)
-    request['args'] = {**contract['args']['defaults'], **args}
+    request['args'] = args
     return request
 
 

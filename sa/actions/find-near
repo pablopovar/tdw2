@@ -1,51 +1,79 @@
 #!/usr/bin/env python3
+"""Find windows in which every requested single-word term occurs nearby."""
 import re
 import sys
+from bisect import bisect_left, bisect_right
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from sa.common import bounded, corpus, digest, document_ref, files, run_action, snippet, source, terms_arg
+from sa.common import bounded, digest, run_action, search_unit, source_for_unit, terms_arg, unit_items, unit_ref, unit_target
 from tdw_config import CONFIG
 
 def main(case, args):
-    terms = terms_arg(args)
-    if terms[0].casefold() == terms[1].casefold(): raise ValueError('Provide two different terms.')
-    whole_word = args['whole_word']
+    unit=search_unit(args);terms=terms_arg(args)
+    if len(terms)<2 or len({term.casefold() for term in terms})!=len(terms):
+        raise ValueError('Provide at least two different terms.')
+    if any(not re.fullmatch(r"[\w'-]+",term,re.UNICODE) for term in terms):
+        raise ValueError('Each proximity term must be one word.')
+    whole_word=args['whole_word']
     if type(whole_word) is not bool: raise ValueError('whole_word must be boolean.')
-    offset, limit = bounded(args, 'offset'), bounded(args, 'limit')
-    before, after = bounded(args, 'before'), bounded(args, 'after')
-    gap = bounded(args, 'max_gap_lines')
-    selected = [source(case, args['file'])] if args.get('file') else files(case)
-    patterns = [re.compile((r'(?<!\w)' + re.escape(term) + r'(?!\w)') if whole_word else re.escape(term), re.IGNORECASE) for term in terms]
-    records, counts, total = [], [], 0
+    offset=bounded(args,'offset');limit=bounded(args,'limit');max_distance=bounded(args,'max_word_distance')
+    before=bounded(args,'before');after=bounded(args,'after')
+    target=unit_target(args,unit); selected=[source_for_unit(case,unit,target)] if target else unit_items(case,unit)
+    records=[];total=0;counts=[]
+    token_pattern=re.compile(r"\b[\w'-]+\b",re.UNICODE)
+    term_patterns=[re.compile(r'(?<!\w)'+re.escape(term)+r'(?!\w)' if whole_word else re.escape(term),re.IGNORECASE) for term in terms]
     for item in selected:
-        data = item.read_bytes(); lines = data.decode('utf-8', errors='replace').splitlines()
-        sha = digest(data)
-        left = [i for i, line in enumerate(lines, 1) if patterns[0].search(line)]
-        right = [i for i, line in enumerate(lines, 1) if patterns[1].search(line)]
-        pairs, right_cursor = set(), 0
-        for first in left:
-            while right_cursor < len(right) and right[right_cursor] < first-gap: right_cursor += 1
-            cursor = right_cursor
-            while cursor < len(right) and right[cursor] <= first+gap:
-                pairs.add((min(first, right[cursor]), max(first, right[cursor])))
-                cursor += 1
-        for start_line, end_line in sorted(pairs):
-            if offset <= total < offset+limit:
-                row = snippet(case, item, lines, max(1, start_line-before), min(len(lines), end_line+after), sha)
-                row.update({'term_lines': {terms[0]: [i for i in range(start_line, end_line+1) if patterns[0].search(lines[i-1])],
-                                           terms[1]: [i for i in range(start_line, end_line+1) if patterns[1].search(lines[i-1])]},
-                            'gap_lines': end_line-start_line})
-                records.append(row)
-            total += 1
-        if pairs:
-            name = item.relative_to(corpus(case)).as_posix()
-            counts.append({'file': name, **document_ref(case, name), 'matching_pairs': len(pairs)})
-    return {'matching': 'case-insensitive literal proximity; not causal evidence',
-            'terms': terms, 'whole_word': whole_word, 'max_gap_lines': gap,
-            'files_searched': len(selected), 'total_proximity_pairs': total,
-            'files_with_matches': len(counts), 'file_counts': counts[:CONFIG['sa']['file_count_preview']],
-            'file_counts_truncated': len(counts)>CONFIG['sa']['file_count_preview'], 'records': records,
-            'complete': offset+limit >= total,
-            'next_offset': offset+limit if offset+limit < total else None}
+        data=item.read_bytes();text=data.decode('utf-8',errors='replace');lines=text.splitlines();sha=digest(data)
+        tokens=list(token_pattern.finditer(text));token_starts=[t.start() for t in tokens];token_ends=[t.end() for t in tokens];found=[]
+        for term,pattern in zip(terms,term_patterns):
+            positions=[]
+            for match in pattern.finditer(text):
+                first=bisect_right(token_starts,match.start())-1
+                last=bisect_left(token_ends,match.end())
+                if last>=len(tokens): last=None
+                if first is not None and last is not None: positions.append((first,last,match.start(),match.end()))
+            found.append(positions)
+        windows=set()
+        if all(found):
+            # Enumerate bounded token windows and retain the exact matching occurrence span.
+            anchors=sorted({occ[0] for occurrences in found for occ in occurrences})
+            starts=[[occ[0] for occ in occurrences] for occurrences in found]
+            for start in anchors:
+                end=start+max_distance
+                selected_occ=[]
+                for occurrences,positions in zip(found,starts):
+                    index=bisect_left(positions,start)
+                    if index>=len(occurrences) or occurrences[index][1]>end: break
+                    selected_occ.append(occurrences[index])
+                if len(selected_occ)==len(terms):
+                    left=min(x[2] for x in selected_occ);right=max(x[3] for x in selected_occ)
+                    windows.add((left,right,tuple((x[2],x[3]) for x in selected_occ)))
+        item_count=0
+        offsets=[];cursor=0
+        for line_no,line in enumerate(lines,1):
+            offsets.append(cursor);cursor+=len(line)+1
+        line_ends=[];cursor=0
+        for line in lines: cursor+=len(line)+1;line_ends.append(cursor)
+        for left,right,term_spans in sorted(windows):
+            start_line=bisect_right(offsets,left)
+            end_line=bisect_left(line_ends,right)+1
+            if offset<=total<offset+limit:
+                ref=unit_ref(case,item,unit)
+                passage='\n'.join(lines[max(0,start_line-before-1):min(len(lines),end_line+after)])
+                records.append({**ref,'start':max(1,start_line-before),'end':min(len(lines),end_line+after),
+                    'citation':(f"[{ref['document']}:L{max(1,start_line-before)}-L{min(len(lines),end_line+after)}]" if unit=='document' else f"[Page {ref['page_number']} (link {ref['page_id']}):L{max(1,start_line-before)}-L{min(len(lines),end_line+after)}]"),
+                    'sha256':sha,'text':passage[:CONFIG['sa']['snippet_chars']],
+                    'text_truncated':len(passage)>CONFIG['sa']['snippet_chars'],
+                    'matched_terms':terms,'word_start':bisect_right(token_starts,left)-1+1,
+                    'word_end':bisect_left(token_ends,right)+1,
+                    'matching_text':text[left:right]})
+            total+=1;item_count+=1
+        if item_count: counts.append({**unit_ref(case,item,unit),'matching_windows':item_count})
+    label='documents' if unit=='document' else 'pages'
+    return {'search_unit':unit,'terms':terms,'whole_word':whole_word,'max_word_distance':max_distance,
+        'matching':'Every requested single-word term occurs within a window whose first and last matched words are no farther apart than max_word_distance token positions.',
+        f'{label}_searched':len(selected),f'{label}_with_matches':len(counts),
+        'total_proximity_windows':total,f'{unit}_counts':counts[:CONFIG['sa']['file_count_preview']],
+        'records':records,'complete':offset+limit>=total,'next_offset':offset+limit if offset+limit<total else None}
 
-if __name__ == '__main__': run_action(main)
+if __name__=='__main__':run_action(main)

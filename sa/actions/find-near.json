@@ -2,40 +2,63 @@
   "version": 1,
   "name": "find-near",
   "visibility": "chat",
-  "description": "Find two literal terms within a line gap; proximity does not establish causation.",
+  "description": "Find requested single-word terms in one document or page within the explicitly requested word distance.",
   "args": {
     "fields": {
       "terms": {
         "type": "array",
         "required": true
+      },
+      "search_unit": {
+        "type": "string",
+        "enum": [
+          "document",
+          "page"
+        ],
+        "required": true
       }
     },
     "optional": {
-      "offset": "integer",
-      "limit": "integer",
-      "whole_word": "boolean",
-      "before": "integer",
-      "after": "integer",
-      "max_gap_lines": "integer",
-      "file": "string"
+      "offset": {
+        "type": "integer",
+        "required": true
+      },
+      "limit": {
+        "type": "integer",
+        "required": true
+      },
+      "whole_word": {
+        "type": "boolean",
+        "required": true
+      },
+      "before": {
+        "type": "integer",
+        "required": true
+      },
+      "after": {
+        "type": "integer",
+        "required": true
+      },
+      "document": "string",
+      "page_id": "string",
+      "max_word_distance": {
+        "type": "integer",
+        "required": true
+      }
     },
-    "defaults": {
-      "offset": 0,
-      "limit": 10,
-      "whole_word": true,
-      "before": 2,
-      "after": 2,
-      "max_gap_lines": 5
-    },
+    "defaults": {},
     "example": {
+      "search_unit": "page",
       "terms": [
-        "fall",
-        "hip"
+        "full",
+        "hip",
+        "patient"
       ],
       "whole_word": true,
-      "max_gap_lines": 5,
+      "max_word_distance": 10,
       "before": 2,
       "after": 2,
+      "offset": 0,
       "limit": 10
     },
     "bounds": {
@@ -55,20 +78,79 @@
         "min": 0,
         "max": 5
       },
-      "max_gap_lines": {
+      "max_word_distance": {
         "min": 0,
-        "max": 20
+        "max": 100
       }
     },
     "term_limits": {
       "min": 2,
-      "max": 2,
-      "max_chars": 200
+      "max": 10,
+      "max_chars": 100
+    },
+    "unit_field": "search_unit",
+    "unit_target_fields": {
+      "document": "document",
+      "page": "page_id"
     }
   },
   "result": {
-    "total_proximity_pairs": "integer",
-    "records": "array"
+    "records": "array",
+    "total_proximity_windows": "integer"
   },
-  "notify_members": true
+  "notify_members": true,
+  "presentation": {
+    "title": "Find requested single-word terms in one document or page within the explicitly requested word distance.",
+    "labels": {
+      "version": "Protocol version",
+      "status": "Status",
+      "case": "Case",
+      "action": "Action",
+      "request": "Request",
+      "args": "Parameters",
+      "record": "Returned material",
+      "records": "Results",
+      "documents_found": "Documents found",
+      "total": "Total",
+      "total_occurrences": "Occurrences",
+      "total_matching_lines": "Matching lines",
+      "total_proximity_pairs": "Nearby term pairs",
+      "matching_line": "Matching passage",
+      "matched_terms": "Matched terms",
+      "term_locations": "Term locations",
+      "start": "Start line",
+      "end": "End line",
+      "text": "Returned text",
+      "citation": "Source location",
+      "permalink": "Open source",
+      "sha256": "Content checksum",
+      "complete": "Complete",
+      "next_offset": "Next result offset",
+      "next_line": "Next line",
+      "text_truncated": "Text truncated",
+      "whole_word": "Whole-word matching",
+      "matching": "Matching rule",
+      "scope": "Search scope",
+      "terms": "Search terms",
+      "bytes": "Bytes",
+      "offset": "Offset",
+      "limit": "Limit",
+      "run_id": "Search run",
+      "search_unit": "Search unit",
+      "document": "Document",
+      "page": "Page in document",
+      "page_number": "Page number",
+      "document_id": "Document link ID",
+      "page_id": "Page link ID",
+      "documents_searched": "Documents searched",
+      "pages_searched": "Pages searched",
+      "documents_with_matches": "Documents with matches",
+      "pages_with_matches": "Pages with matches",
+      "pages_found": "Pages found",
+      "document_counts": "Document counts",
+      "page_counts": "Page counts",
+      "source_coverage": "Source coverage",
+      "sources_not_searched": "Documents or pages not searched"
+    }
+  }
 }

@@ -44,8 +44,7 @@ def execute(case, request):
         args = args['args']
     contract = specs[action]
     validate_action_args(contract, args)
-    canonical = {'version': CONFIG['sa']['protocol_version'], 'case': case,
-                 'args': {**contract['args'].get('defaults', {}), **args}}
+    canonical = {'version': CONFIG['sa']['protocol_version'], 'case': case, 'args': args}
     try:
         proc = subprocess.run([str(ACTIONS_DIR/action)], input=json.dumps(canonical), text=True,
                               capture_output=True, timeout=CONFIG['sa']['action_timeout_seconds'], cwd=ROOT)

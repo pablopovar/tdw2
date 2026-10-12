@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "name": "upload-documents",
+  "visibility": "internal",
+  "description": "Intake one explicitly supplied batch of transferred source documents into a case.",
+  "args": {
+    "fields": {
+      "documents": {
+        "type": "array",
+        "required": true
+      }
+    },
+    "optional": {},
+    "defaults": {},
+    "example": {},
+    "bounds": {}
+  },
+  "result": {
+    "uploaded_documents": "integer",
+    "documents": "array",
+    "total_bytes": "integer",
+    "processed": "boolean"
+  },
+  "notify_members": false
+}

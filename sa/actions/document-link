@@ -5,7 +5,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from sa.common import document_ref, run_action
 
 def main(case, args):
-    name = args.get('file')
-    return {'file': name, **document_ref(case, name)}
+    name = args.get('document')
+    return {'document': name, **document_ref(case, name)}
 
 if __name__ == '__main__': run_action(main)

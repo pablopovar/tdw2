@@ -44,7 +44,7 @@ def main(case, args):
         if item.exists():
             warnings.extend(line for line in item.read_text(errors='replace').splitlines()
                             if any(word in line for word in CONFIG['sa']['processing_warning_markers']))
-    return {'searchable_files': len(files(case)), 'warnings': warnings[:CONFIG['sa']['processing_warning_limit']],
+    return {'searchable_documents': len(files(case)), 'warnings': warnings[:CONFIG['sa']['processing_warning_limit']],
             'warning_count': len(warnings), 'log_available': True}
 
 if __name__ == '__main__': run_action(main)

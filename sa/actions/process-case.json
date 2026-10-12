@@ -11,8 +11,29 @@
     "bounds": {}
   },
   "result": {
-    "searchable_files": "integer",
-    "warnings": "array"
+    "warnings": "array",
+    "searchable_documents": "integer"
   },
-  "notify_members": false
+  "notify_members": false,
+  "presentation": {
+    "title": "Processing complete",
+    "fields": [
+      {
+        "paths": [
+          "searchable_documents",
+          "searchable_files"
+        ],
+        "label": "Searchable documents"
+      },
+      {
+        "path": "warning_count",
+        "label": "Warnings found"
+      },
+      {
+        "path": "log_available",
+        "label": "Processing log available",
+        "format": "yes-no"
+      }
+    ]
+  }
 }

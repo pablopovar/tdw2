@@ -11,8 +11,7 @@ def main(case, args):
     item = document_for_permalink(case, args.get('document_id'))
     size = item.stat().st_size
     offset = bounded(args, 'offset', high=size)
-    length = bounded(args, 'length', high=CONFIG['sa']['document_chunk_bytes'],
-                     default=CONFIG['sa']['document_chunk_bytes'])
+    length = bounded(args, 'length', high=CONFIG['sa']['document_chunk_bytes'])
     with item.open('rb') as stream:
         stream.seek(offset); data = stream.read(length)
     next_offset = offset + len(data)
