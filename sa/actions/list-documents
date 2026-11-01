@@ -2,14 +2,15 @@
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
-from sa.common import bounded,corpus,files,run_action,unit_ref
+from sa.common import bounded,files,run_action,sync_permalinks,unit_ref
 
 def main(case,args):
     offset=bounded(args,'offset');limit=bounded(args,'limit')
     items=files(case)
+    permalink_ids=sync_permalinks(case,items)
     rows=[]
     for item in items:
-        ref=unit_ref(case,item,'document')
+        ref=unit_ref(case,item,'document',permalink_ids)
         rows.append({**ref,'bytes':item.stat().st_size})
     return {'search_unit':'document','documents_available':len(items),'records':rows[offset:offset+limit],
             'complete':offset+limit>=len(rows),'next_offset':offset+limit if offset+limit<len(rows) else None}

@@ -61,9 +61,197 @@ class ProtocolTests(unittest.TestCase):
             ('word-context',{'search_unit':'page','text':'fall','offset':0,'limit':10,'before':0,'after':0}),
             ('read-range',{'search_unit':'page','page_id':page_id,'start':1,'end':1}),
             ('read-ranges',{'search_unit':'page','ranges':[{'page_id':page_id,'start':1,'end':1},{'page_id':self.direct('list-pages',{'offset':1,'limit':10})['records'][0]['page_id'],'start':1,'end':1}]}),
-            ('case-inventory',{'list_cases':False}),('processing-log',{})]
+            ('processing-log',{})]
         for action,args in requests:
             with self.subTest(action=action):self.assertEqual(self.direct(action,args),self.tdw(action,args))
+
+    def test_explicit_list_documents_is_surfaced_as_an_sa_feed_turn(self):
+        code='''
+import server
+result=server.sa_reply('Demo',{'action':'list-documents','args':{'offset':0,'limit':10}})
+assert result['status']=='ok' and result['documents_available']==2
+feed=server.history('Demo')
+assert feed[-1]['speaker']=='SA' and feed[-1]['body']['action']=='list-documents'
+assert len(feed[-1]['body']['records'])==2
+print('explicit document listing is surfaced')
+'''
+        p=subprocess.run(['python3','-B','-c',code],cwd=ROOT,env=self.env,text=True,capture_output=True)
+        self.assertEqual(p.returncode,0,p.stderr);self.assertIn('surfaced',p.stdout)
+
+    def test_document_and_page_listing_build_permalink_maps_once(self):
+        code='''
+import importlib.util
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+from unittest.mock import patch
+def load(name):
+ path=Path('sa/actions')/name
+ spec=importlib.util.spec_from_file_location('fixture_'+name.replace('-','_'),path,
+  loader=SourceFileLoader('fixture_'+name.replace('-','_'),str(path)))
+ module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+ module.bounded=lambda args,key:args[key]
+ return module
+for name,scan,map_fn,key,expected in (
+ ('list-documents','files','sync_permalinks','documents_available',2),
+ ('list-pages','pages','sync_page_permalinks','pages_available',3)):
+ module=load(name)
+ with patch.object(module,scan,wraps=getattr(module,scan)) as scan_call, \\
+      patch.object(module,map_fn,wraps=getattr(module,map_fn)) as map_call:
+  result=module.main('Demo',{'offset':0,'limit':100})
+ assert result[key]==expected and len(result['records'])==expected
+ assert scan_call.call_count==1 and map_call.call_count==1,(name,scan_call.call_count,map_call.call_count)
+print('list actions scan their own unit once')
+'''
+        p=subprocess.run(['python3','-B','-c',code],cwd=ROOT,env=self.env,text=True,capture_output=True)
+        self.assertEqual(p.returncode,0,p.stderr);self.assertIn('once',p.stdout)
+
+    def test_case_registry_and_chat_refresh_do_not_call_search_authority(self):
+        code='''
+from unittest.mock import patch
+import server
+server.register_case('Demo')
+class Fake:
+ def __init__(self,path):self.path=path;self.sent=[]
+ def send_json(self,*args):self.sent.append(args)
+cases=Fake('/api/cases')
+chat=Fake('/api/chat?case=Demo')
+with patch.object(server,'sa_operation',side_effect=AssertionError('unexpected SA operation')):
+ server.Handler.do_GET(cases)
+ server.Handler.do_GET(chat)
+assert cases.sent[0][0]['cases']==['Demo']
+assert chat.sent[0][0]['messages']==[]
+# A surfaced saved-search result is projected locally; polling must not ask SA
+# for coverage behind the user's back.
+run={'status':'ok','action':'start-search','run_id':'a'*32,'search_unit':'document',
+     'total_matching_lines':2,'documents_searched':1,'sources_not_searched':[],
+     'records':[],'source_coverage':[],'source_coverage_truncated':False}
+server.append('Demo','SA',run)
+chat_with_search=Fake('/api/chat?case=Demo')
+with patch.object(server,'sa_operation',side_effect=AssertionError('unexpected SA operation')):
+ server.Handler.do_GET(chat_with_search)
+assert chat_with_search.sent[0][0]['search']['run']['run_id']=='a'*32
+print('registry and refresh are SA-free')
+'''
+        p=subprocess.run(['python3','-B','-c',code],cwd=ROOT,env=self.env,text=True,capture_output=True)
+        self.assertEqual(p.returncode,0,p.stderr);self.assertIn('SA-free',p.stdout)
+
+    def test_successful_chat_and_health_poll_access_logs_are_quiet(self):
+        code='''
+from unittest.mock import patch
+import server
+class Fake(server.Handler):
+ def __init__(self,path):self.path=path;self.requestline='GET '+path+' HTTP/1.1'
+with patch.object(server.Handler,'log_message') as log:
+ server.Handler.log_request(Fake('/api/chat?case=Demo'),200,'-')
+ server.Handler.log_request(Fake('/health'),200,'-')
+ assert not log.called
+ server.Handler.log_request(Fake('/api/chat?case=Demo'),400,'-')
+ assert log.call_count==1
+ server.Handler.log_request(Fake('/api/message'),202,'-')
+ assert log.call_count==2
+print('routine access logs are suppressed; errors and actions stay logged')
+'''
+        p=subprocess.run(['python3','-B','-c',code],cwd=ROOT,env=self.env,text=True,capture_output=True)
+        self.assertEqual(p.returncode,0,p.stderr);self.assertIn('suppressed',p.stdout)
+
+    def test_feed_updates_use_one_event_stream_instead_of_timed_chat_polling(self):
+        html=(ROOT/'web/index.html').read_text()
+        config=json.loads((ROOT/'config/tdw.conf.json').read_text())
+        self.assertNotIn('setInterval(',html)
+        self.assertNotIn('poll_interval_ms',html)
+        self.assertNotIn('poll_interval_ms',config['server'])
+        self.assertNotIn('keepalive',Path(ROOT/'server.py').read_text())
+        self.assertNotIn('source.onopen=',html)
+        code='''
+import server
+server.register_case('Demo')
+start=server.FEED_REVISIONS.get('Demo',0)
+server.append('Demo','User',{'text':'hello'})
+assert server.FEED_REVISIONS['Demo']==start+1
+job_start=server.JOB_REVISIONS.get('Demo',0)
+server.status('Demo','busy','Working')
+assert server.FEED_REVISIONS['Demo']==start+1
+assert server.JOB_REVISIONS['Demo']==job_start+1
+class BrokenPipeWriter:
+ def __init__(self):self.data=b''
+ def write(self,data):self.data+=data
+ def flush(self):raise BrokenPipeError()
+class Fake(server.Handler):
+ def __init__(self):self.path='/api/events?case=Demo';self.wfile=BrokenPipeWriter();self.headers=[]
+ def send_response(self,code):self.code=code
+ def send_header(self,name,value):self.headers.append((name,value))
+ def end_headers(self):pass
+fake=Fake();server.Handler.do_GET(fake)
+assert fake.code==200
+assert ('Content-Type','text/event-stream; charset=utf-8') in fake.headers
+assert b': connected\\n\\n' in fake.wfile.data
+print('change notifications and server-sent feed stream verified')
+'''
+        p=subprocess.run(['python3','-B','-c',code],cwd=ROOT,env=self.env,text=True,capture_output=True)
+        self.assertEqual(p.returncode,0,p.stderr);self.assertIn('server-sent feed stream verified',p.stdout)
+
+    def test_case_creation_registers_only_after_success(self):
+        code='''
+import io,json
+from unittest.mock import patch
+import server
+class Fake:
+ def __init__(self,name):
+  self.path='/api/cases';self.headers={'Content-Length':str(len(json.dumps({'case':name})))}
+  self.rfile=io.BytesIO(json.dumps({'case':name}).encode());self.sent=[]
+ def send_json(self,*args):self.sent.append(args)
+failed=Fake('Failed')
+with patch.object(server,'sa_operation',side_effect=ValueError('create failed')):
+ server.Handler.do_POST(failed)
+assert not server.case_exists('Failed')
+created=Fake('Created')
+with patch.object(server,'sa_operation',return_value={'status':'ok','case_created':'Created'}):
+ server.Handler.do_POST(created)
+assert server.case_exists('Created') and created.sent[0][0]=={'ok':True}
+print('case registration follows successful creation')
+'''
+        p=subprocess.run(['python3','-B','-c',code],cwd=ROOT,env=self.env,text=True,capture_output=True)
+        self.assertEqual(p.returncode,0,p.stderr);self.assertIn('successful creation',p.stdout)
+
+    def test_request_status_is_an_appended_event_not_a_message_edit(self):
+        code='''
+import json,server
+from unittest.mock import patch
+body={'member_id':'detective','request_delivery':'one_click','request_status':'pending_user',
+ 'request':{'action':'list-documents','args':{'offset':0,'limit':10}}}
+request_id=server.append('Demo','User',body)
+with patch.object(server,'sa_reply',return_value={'status':'ok','action':'list-documents'}):
+ server.run_member_request('Demo',request_id)
+feed=server.history('Demo')
+assert len(feed)==1 and feed[0]['body']['request_status']=='executed'
+with server.connect() as c:
+ raw=json.loads(c.execute('SELECT body FROM messages WHERE id=?',(request_id,)).fetchone()[0])
+ assert raw['request_status']=='pending_user'
+ assert c.execute("SELECT COUNT(*) FROM messages WHERE case_name=? AND body LIKE '%request-status-event%'",('Demo',)).fetchone()[0]==2
+print('request status is append-only')
+'''
+        p=subprocess.run(['python3','-B','-c',code],cwd=ROOT,env=self.env,text=True,capture_output=True)
+        self.assertEqual(p.returncode,0,p.stderr);self.assertIn('append-only',p.stdout)
+
+    def test_presentation_refresh_appends_a_revision(self):
+        code='''
+import json,server
+from unittest.mock import patch
+source=server.append('Demo','SA',{'action':'list-documents','status':'ok','records':[]})
+with patch.object(server,'present_sa_result',return_value='presentation one'):
+ first=server.present_sa_message('Demo',source)['message_id']
+with patch.object(server,'present_sa_result',return_value='presentation two'):
+ second=server.present_sa_message('Demo',source)['message_id']
+assert second>first
+with server.connect() as c:
+ old=json.loads(c.execute('SELECT body FROM messages WHERE id=?',(first,)).fetchone()[0])
+ assert old['text']=='presentation one'
+ assert c.execute('SELECT presentation_message_id FROM presentations WHERE source_message_id=?',(source,)).fetchone()[0]==second
+assert [item['id'] for item in server.history('Demo')]==[source,second]
+print('presentation revisions append')
+'''
+        p=subprocess.run(['python3','-B','-c',code],cwd=ROOT,env=self.env,text=True,capture_output=True)
+        self.assertEqual(p.returncode,0,p.stderr);self.assertIn('append',p.stdout)
 
     def test_document_and_page_results_are_distinct(self):
         args={'text':'fall','offset':0,'limit':10,'before':0,'after':0}
@@ -141,6 +329,10 @@ print('model contract is flat')
         validate_action_args(contract,valid)
         with self.assertRaisesRegex(ValueError,'limit must be an integer from 1 to 50'):
             validate_action_args(contract,dict(valid,limit=100))
+        read=public_actions()['read-range']
+        validate_action_args(read,{'search_unit':'document','document':'record.txt','start':220,'end':419})
+        with self.assertRaisesRegex(ValueError,'read at most 200 lines'):
+            validate_action_args(read,{'search_unit':'document','document':'record.txt','start':220,'end':460})
 
     def test_temporary_action_is_discovered_without_dispatcher_changes(self):
         from unittest.mock import patch
@@ -172,12 +364,8 @@ result_b=dict(result,record=dict(result['record'],file='other.txt',citation='[ot
 source_b=server.append(case,'SA',result_b)
 view_a=server.present_sa_message(case,source_a);assert view_a['message_id'] and not view_a['already_presented']
 view_b=server.present_sa_message(case,source_b);assert view_b['message_id'] and not view_b['already_presented']
-with server.connect() as c:
- c.execute('UPDATE messages SET body=? WHERE id=?',
-  (json.dumps({'kind':'sa-presentation','source_message_id':source_a,'action':'read-range',
-   'text':'Read an explicitly bounded line range from one selected document or page.'}),view_a['message_id']))
 replayed=server.present_sa_message(case,source_a)
-assert replayed['already_presented'] and replayed['refreshed'] and replayed['message_id']==view_a['message_id']
+assert replayed['already_presented'] and not replayed['refreshed'] and replayed['message_id']==view_a['message_id']
 assert server.present_sa_message(case,source_a)['already_presented'] and not server.present_sa_message(case,source_a)['refreshed']
 feed={item['id']:item for item in server.history(case)}
 assert feed[view_a['message_id']]['body']['source_message_id']==source_a
@@ -204,6 +392,9 @@ assert '"version"' not in feed_item['display_text'] and 'Request:' not in feed_i
 from workbench_presentation import present_sa_result
 current_process=dict(process_result,searchable_documents=14)
 assert 'Searchable documents: 14' in present_sa_result(current_process,server.sa_contracts()['process-case'])
+failed_read=present_sa_result({'version':1,'status':'error','case':case,'action':'read-range',
+ 'error':'end must be an integer from 220 to 419.'},server.sa_contracts()['read-range'])
+assert failed_read=='Source passage\\nCould not complete: end must be an integer from 220 to 419.'
 fallback=present_sa_result({'version':1,'status':'ok','case':case,'action':'fixture-action',
  'request':{'action':'fixture-action','args':{}},'result_count':2})
 assert 'Completed successfully.' in fallback and 'Result count: 2' in fallback and 'Request:' not in fallback
@@ -249,6 +440,32 @@ print('case-local turns passed')
         p=subprocess.run(['python3','-B','-c',code],cwd=ROOT,env=self.env,text=True,capture_output=True)
         self.assertEqual(p.returncode,0,p.stderr);self.assertIn('passed',p.stdout)
 
+    def test_living_member_replaces_its_turn_and_moves_to_feed_end(self):
+        code='''
+import server
+server.MEMBERS['mapper']={'id':'mapper','display_name':'Mapper','feed_turn_mode':'living',
+ 'living_key':'case-map','can_submit_review_items':False}
+first=server.append('Demo','Mapper',{'text':'Map revision one'})
+user=server.append('Demo','User',{'text':'New evidence arrived'})
+second=server.append('Demo','Mapper',{'text':'Map revision two'})
+feed=server.history('Demo')
+assert second > user > first
+assert [(item['speaker'],item['body']['text']) for item in feed]==[
+ ('User','New evidence arrived'),('Mapper','Map revision two')]
+assert feed[-1]['body']['kind']=='living-member-artifact'
+assert feed[-1]['body']['artifact_key']=='case-map'
+assert feed[-1]['body']['revision']==2
+assert server.append('Other','Mapper',{'text':'Other case map'})
+assert len(server.history('Other'))==1 and len(server.history('Demo'))==2
+with server.connect() as c:
+ row=c.execute("SELECT message_id,revision FROM living_turns WHERE case_name='Demo' AND member_id='mapper'").fetchone()
+ assert row['message_id']==second and row['revision']==2
+ assert [item['id'] for item in c.execute('SELECT id FROM messages WHERE case_name=? ORDER BY id',('Demo',))]==[first,user,second]
+print('living turn passed')
+'''
+        p=subprocess.run(['python3','-B','-c',code],cwd=ROOT,env=self.env,text=True,capture_output=True)
+        self.assertEqual(p.returncode,0,p.stderr);self.assertIn('passed',p.stdout)
+
     def test_member_handoff_is_structured_and_explicitly_scoped(self):
         code='''
 from unittest.mock import patch
@@ -278,7 +495,7 @@ print('member handoff passed')
         p=subprocess.run(['python3','-B','-c',code],cwd=ROOT,env=self.env,text=True,capture_output=True)
         self.assertEqual(p.returncode,0,p.stderr);self.assertIn('passed',p.stdout)
 
-    def test_auditor_does_not_run_on_detective_automatic_sa_request(self):
+    def test_failed_sa_result_returns_to_detective_without_triggering_auditor(self):
         code='''
 from unittest.mock import patch
 import chat_members
@@ -290,15 +507,18 @@ def history(case):
          for index,(speaker,body) in enumerate(turns)]
 def invoke(case,member,messages,structured):
  if member['id']=='auditor':raise ValueError('Auditor returned an empty discussion.')
- return {'text':'Listing processed documents.','action':'list-documents','args':{'offset':0,'limit':20},'review_items':[],'review_updates':[]}
+ if any('final SA feed event' in message.get('content','') for message in messages):
+  return {'text':'The request failed; I will correct it.','action':'','args':{},'contains_claims':False,'review_items':[],'review_updates':[]}
+ return {'text':'Reading a bounded passage.','action':'read-range','args':{'search_unit':'document','document':'record.txt','start':1,'end':20},'contains_claims':False,'review_items':[],'review_updates':[]}
 def reply(case,request,causation_id=None,requested_by_message_id=None):
- replies.append((request,requested_by_message_id));return {'status':'error'}
+ replies.append((request,requested_by_message_id));turns.append(('SA',{'status':'error','action':'read-range','error':'fixture failure'}));return {'status':'error'}
 turns.append(('User',{'text':'How is the case captioned?'}))
 with patch.object(chat_members,'MEMBERS',members),patch.object(chat_members,'invoke',side_effect=invoke):
  chat_members.dispatch('Demo','user.message',history,append,reply)
-assert replies==[({'action':'list-documents','args':{'offset':0,'limit':20}},2)]
-assert [speaker for speaker,_ in turns]==['User','Detective']
-print('auditor request silence passed')
+assert replies==[({'action':'read-range','args':{'search_unit':'document','document':'record.txt','start':1,'end':20}},2)]
+assert [speaker for speaker,_ in turns]==['User','Detective','SA','Detective'],turns
+assert turns[-1][1]['text'].startswith('The request failed')
+print('failed result delivery passed')
 '''
         p=subprocess.run(['python3','-B','-c',code],cwd=ROOT,env=self.env,text=True,capture_output=True)
         self.assertEqual(p.returncode,0,p.stderr);self.assertIn('passed',p.stdout)
@@ -386,17 +606,19 @@ with tempfile.TemporaryDirectory() as d:
         p=subprocess.run(['python3','-B','-c',code],cwd=ROOT,env=self.env,text=True,capture_output=True)
         self.assertEqual(p.returncode,0,p.stderr);self.assertIn('passed',p.stdout)
 
-    def test_auditor_follows_detective_claims_only_and_teacher_is_mention_only(self):
+    def test_auditor_and_casebook_follow_the_claim_chain_and_teacher_is_mention_only(self):
         code='''
 from unittest.mock import patch
 import chat_members
-members={name:chat_members.MEMBERS[name] for name in ('auditor','detective','teacher')}
+members={name:chat_members.MEMBERS[name] for name in ('auditor','casebook','detective','teacher')}
 assert members['auditor']['events']==['member.claim']
 assert members['auditor']['event_sources']=={'member.claim':['detective']}
+assert members['casebook']['feed_turn_mode']=='living'
+assert members['casebook']['event_sources']=={'member.claim':['auditor']}
 assert members['teacher']['activation']=={'mode':'mention','token':'@teacher'}
 assert members['auditor']['context_policy']['include_speakers']==[]
 assert members['teacher']['context_policy']['include_speakers']==[]
-assert "only job is to compare the Detective's latest substantive answer" in members['auditor']['prompt']
+assert "normal job is to compare the Detective's latest substantive answer" in members['auditor']['prompt']
 assert 'complete visible feed' in members['teacher']['prompt']
 turns=[]
 def append(case,speaker,body):turns.append((speaker,body));return len(turns)
@@ -404,17 +626,27 @@ def history(case):
  return [{'id':index+1,'turn_number':index+1,'speaker':speaker,'body':body}
          for index,(speaker,body) in enumerate(turns)]
 def invoke(case,member,messages,structured):
- return {'text':'No material audit issue found.' if member['id']=='auditor' else
-                ('Here is how to use TDW.' if member['id']=='teacher' else 'Detective response.'),
+ texts={'auditor':'No material audit issue found.','casebook':'# Casebook\\n\\nCurrent case picture.',
+        'teacher':'Here is how to use TDW.','detective':'Detective response.'}
+ return {'text':texts[member['id']],
          'action':'','args':{},'review_items':[],'review_updates':[]}
 with patch.object(chat_members,'MEMBERS',members),patch.object(chat_members,'invoke',side_effect=invoke):
  turns.append(('User',{'text':'Investigate this.'}))
  chat_members.dispatch('Demo','user.message',history,append,lambda *a:{'status':'ok'})
- assert [speaker for speaker,_ in turns]==['User','Detective','Auditor']
+ assert [speaker for speaker,_ in turns]==['User','Detective','Auditor','Casebook']
  turns[:]=[('User',{'text':'@teacher how do I use the feed?'})]
  chat_members.dispatch('Demo','user.message',history,append,lambda *a:{'status':'ok'})
  assert [speaker for speaker,_ in turns]==['User','Teacher']
-print('auditor and teacher routing passed')
+ for prompt,expected in [('@auditor audit #44',['User','Auditor','Casebook']),
+                         ('@AUDITOR audit #44',['User','Auditor','Casebook']),
+                         ('@casebook review',['User','Auditor','Casebook']),
+                         ('@auditor-extra audit #44',['User','System']),
+                         ('@auditor @teacher help',['User','Auditor','Casebook','Teacher']),
+                         ('Email a@auditor.example',['User','Detective','Auditor','Casebook'])]:
+  turns[:]=[('User',{'text':prompt})]
+  chat_members.dispatch('Demo','user.message',history,append,lambda *a:{'status':'ok'})
+  assert [speaker for speaker,_ in turns]==expected, (prompt,turns)
+print('auditor, casebook, and teacher routing passed')
 '''
         p=subprocess.run(['python3','-B','-c',code],cwd=ROOT,env=self.env,text=True,capture_output=True)
         self.assertEqual(p.returncode,0,p.stderr);self.assertIn('passed',p.stdout)
@@ -425,11 +657,11 @@ import json
 from unittest.mock import patch
 import chat_members
 auditor=chat_members.MEMBERS['auditor']
-assert "only job is to compare the Detective's latest substantive answer" in auditor['prompt']
-assert "do not audit the Detective's choice of SA action" in auditor['prompt']
+assert "normal job is to compare the Detective's latest substantive answer" in auditor['prompt']
+assert "do not audit action choice" in auditor['prompt']
 responses=iter([
  '<|start|>assistant<|channel|>analysis<|message|>private reasoning',
- 'No material audit issue found.'
+ json.dumps({'speaker':'Auditor','turn_number':51,'body':{'text':'No material audit issue found.'}})
 ])
 class Reply:
  def __enter__(self):return self
@@ -524,8 +756,11 @@ assert '#chat details:not([open])' in index
 assert "pre.textContent=m.display_text||m.body.text||''" in index
 assert 'JSON.stringify(m.body,null,2)' not in index
 assert 'Run Search Authority request' in index and "p.textContent=JSON.stringify(m.body.request" not in index
-assert index.count('class="panel collapsible-panel" open')==3
+assert index.count('class="panel collapsible-panel" open')==4
 assert index.index('<summary>Case</summary>') < index.index('<summary>Documents</summary>') < index.index('<summary>Search Authority</summary>') < index.index('class="panel feed-panel"')
+assert index.index('<summary>Search Authority</summary>') < index.index('<summary>Message prompts</summary>') < index.index('class="panel feed-panel"')
+assert '<details id="composer" class="chat-composer" aria-label="Message the team" open>' in index
+assert "tdw-composer-collapsed" in index
 assert '<aside class="tools">' not in index
 print('batch upload and local hide passed')
 '''
@@ -542,7 +777,7 @@ result={'version':1,'status':'ok','case':'Demo','action':'process-case',
  'warning_count':1,'log_available':True}
 with patch.object(server,'sa_operation',return_value=result),patch.object(server,'append',side_effect=lambda case,speaker,body:turns.append((speaker,body))):
  server.process('Demo')
-assert turns==[('System',{'text':'Processing finished. 13 searchable documents.','kind':'processing-complete'})]
+assert turns==[('System',{'text':'Processing completed with 1 processing warning(s). 13 searchable documents were indexed. Open the processing log for file names, timestamps, and details.','kind':'processing-incomplete'})]
 assert '/app/' not in str(turns) and 'WARNING' not in str(turns) and 'warnings' not in turns[0][1]
 print('processing feed is clean')
 '''
@@ -568,15 +803,23 @@ assert [item['turn_number'] for item in combined['feed_turns']]==[1,2,3]
 assert all(item['reason']=='selected turn' for item in combined['feed_turns'])
 result=server.delete_debug_turn(case,[2])
 assert result['deleted_turn_numbers']==[2,3]
+try:
+ server.present_sa_message(case,source)
+except ValueError as exc:
+ assert 'hidden from the current feed' in str(exc)
+else:
+ raise AssertionError('hidden SA data was presented again')
 remaining=server.history(case)
 assert [item['id'] for item in remaining]==[first,last]
 assert [item['turn_number'] for item in remaining]==[1,2]
-with server.connect() as c:assert not c.execute('SELECT 1 FROM presentations WHERE case_name=?',(case,)).fetchone()
+with server.connect() as c:
+ assert c.execute('SELECT COUNT(*) FROM messages WHERE case_name=?',(case,)).fetchone()[0]==5
+ assert c.execute('SELECT 1 FROM presentations WHERE case_name=?',(case,)).fetchone()
 trace_paths=list(Path(server.CONFIG['debug']['trace_directory']).glob('Demo-*.json'))
 assert len(trace_paths)==1
 events=json.loads(trace_paths[0].read_text())
 assert any(event['event']=='feed.turn.appended' for event in events)
-assert any(event['event']=='debug.turns.deleted' for event in events)
+assert any(event['event']=='debug.turns.hidden' for event in events)
 index=(server.ROOT/'web/index.html').read_text()
 assert '/api/feed/turn/delete' in index and '/api/feed/turn/delete-preview' in index and '/debug' not in index
 assert 'hiddenFeedSpeakers' in index and 'navigator.clipboard.writeText' in index
@@ -586,10 +829,18 @@ print('debug deletion passed')
         p=subprocess.run(['python3','-B','-c',code],cwd=ROOT,env=self.env,text=True,capture_output=True)
         self.assertEqual(p.returncode,0,p.stderr);self.assertIn('passed',p.stdout)
 
-    def test_inventory_ignores_non_case_directories_and_trace_never_creates_case_paths(self):
+    def test_case_registry_does_not_inventory_workspace_and_trace_never_creates_case_paths(self):
         ghost=self.work/'cases'/'DeletedCase';ghost.mkdir();(ghost/'05_debug').mkdir()
-        result=self.tdw('case-inventory',{'list_cases':True},'system')
-        self.assertEqual(result['cases'],['Demo'])
+        code='''
+import server
+server.register_case('Demo')
+assert server.case_names()==['Demo']
+assert not server.case_exists('DeletedCase')
+assert 'case-inventory' not in server.sa_contracts()
+print('case registry passed')
+'''
+        p=subprocess.run(['python3','-B','-c',code],cwd=ROOT,env=self.env,text=True,capture_output=True)
+        self.assertEqual(p.returncode,0,p.stderr);self.assertIn('passed',p.stdout)
         code="from tdw_debug import trace;trace('NeverExisted','test.event',value=1)"
         p=subprocess.run(['python3','-B','-c',code],cwd=ROOT,env=self.env,text=True,capture_output=True)
         self.assertEqual(p.returncode,0,p.stderr)

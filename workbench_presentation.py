@@ -55,6 +55,9 @@ def present_sa_result(result, contract=None):
         raise ValueError("Action presentation labels must be a string map.")
     action = result.get("action", "SA result")
     title = presentation.get("title") or re.sub(r"[_-]+", " ", str(action)).strip().title()
+    if result.get("status") == "error":
+        message = result.get("error") or "Unknown Search Authority error."
+        return f"{title}\nCould not complete: {message}"
 
     # Contracts may describe a compact, task-facing view of a result.  This is
     # intentionally data-driven: the renderer knows paths and display formats,

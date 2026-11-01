@@ -31,7 +31,9 @@ def processing_environment():
     return {**os.environ, 'TDW_CASES_DIR': str(CASES),
             **{env: CONFIG['paths'][key] for key, env in mapping.items()},
             'TDW_INDEX_CHUNK_LINES': str(CONFIG['sa']['index_chunk_lines']),
-            'TDW_INDEX_OVERLAP_LINES': str(CONFIG['sa']['index_overlap_lines'])}
+            'TDW_INDEX_OVERLAP_LINES': str(CONFIG['sa']['index_overlap_lines']),
+            'TDW_PROCESSING_BATCH_SIZE': str(CONFIG['sa']['processing_batch_size']),
+            'TDW_PROCESSING_DOCUMENT_TIMEOUT_SECONDS': str(CONFIG['sa']['processing_document_timeout_seconds'])}
 
 
 def case_path(case):
@@ -88,14 +90,19 @@ def source_for_unit(case, unit, name):
     return page_for_permalink(case, name)
 
 
-def unit_ref(case, item, unit):
+def unit_ref(case, item, unit, mapping=None):
     if unit == 'document':
         name = item.relative_to(corpus(case)).as_posix()
-        return {'document':name, **document_ref(case,name)}
+        ids = mapping if mapping is not None else sync_permalinks(case)
+        document_id = ids.get(Path(name).as_posix())
+        if not document_id: raise ValueError('No permanent link for this document.')
+        prefix = CONFIG['sa']['document_url_prefix'].rstrip('/')
+        return {'document':name,'document_id':document_id,
+                'permalink':f'{prefix}/{case}/documents/{document_id}'}
     if unit != 'page': raise ValueError("Set search_unit to 'document' or 'page'.")
     match = re.fullmatch(r'(.+)__page-(\d+)\.txt',item.name)
     if not match: raise ValueError('Indexed page filename does not identify its source document and page number.')
-    ids = sync_page_permalinks(case)
+    ids = mapping if mapping is not None else sync_page_permalinks(case)
     page_id = ids.get(item.name)
     if not page_id: raise ValueError('No permanent link for this page.')
     prefix = CONFIG['sa']['document_url_prefix'].rstrip('/')
@@ -103,12 +110,13 @@ def unit_ref(case, item, unit):
             'page_number':int(match.group(2))}
 
 
-def sync_page_permalinks(case):
+def sync_page_permalinks(case, available=None):
     location = registry_path(case)
     location.parent.mkdir(parents=True,exist_ok=True)
+    available = pages(case) if available is None else available
     with sqlite3.connect(location) as db:
         db.execute('CREATE TABLE IF NOT EXISTS pages (page_id TEXT PRIMARY KEY, source_key TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
-        for item in pages(case):
+        for item in available:
             db.execute('INSERT OR IGNORE INTO pages(page_id,source_key) VALUES(?,?)',(uuid.uuid4().hex,item.name))
         return {row[1]:row[0] for row in db.execute('SELECT page_id,source_key FROM pages')}
 
@@ -148,10 +156,10 @@ def registry_path(case):
     return case_path(case) / CONFIG['paths']['case_permalinks']
 
 
-def sync_permalinks(case):
+def sync_permalinks(case, available=None):
     location = registry_path(case)
     location.parent.mkdir(parents=True, exist_ok=True)
-    available = files(case)
+    available = files(case) if available is None else available
     with sqlite3.connect(location) as db:
         db.execute('CREATE TABLE IF NOT EXISTS documents (document_id TEXT PRIMARY KEY, source_key TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
         for item in available:
@@ -228,6 +236,19 @@ def validate_action_args(contract, args):
             raise ValueError(f"SA action {contract['name']} source selector does not match {unit_name}.")
         if contract['args'].get('unit_target_required') and not selected:
             raise ValueError(f"SA action {contract['name']} requires a source selector for {unit}.")
+    maximum_span = contract['args'].get('max_span_lines')
+    if maximum_span is not None and 'start' in args and 'end' in args:
+        if args['end'] < args['start']:
+            raise ValueError(f"SA action {contract['name']}: end must be at least start.")
+        if args['end'] - args['start'] + 1 > maximum_span:
+            raise ValueError(f"SA action {contract['name']}: read at most {maximum_span} lines per range.")
+    if maximum_span is not None and isinstance(args.get('ranges'), list):
+        for index, item in enumerate(args['ranges'], 1):
+            if (not isinstance(item, dict) or type(item.get('start')) is not int or
+                type(item.get('end')) is not int or item['end'] < item['start']):
+                raise ValueError(f"SA action {contract['name']}: range {index} needs valid start and end lines.")
+            if item['end'] - item['start'] + 1 > maximum_span:
+                raise ValueError(f"SA action {contract['name']}: range {index} exceeds {maximum_span} lines.")
     unknown = set(args) - set(fields)
     if unknown:
         raise ValueError(f"SA action {contract['name']}: unknown argument {sorted(unknown)[0]}.")

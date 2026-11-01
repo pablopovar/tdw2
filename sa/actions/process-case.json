@@ -12,7 +12,8 @@
   },
   "result": {
     "warnings": "array",
-    "searchable_documents": "integer"
+    "searchable_documents": "integer",
+    "document_failures": "array"
   },
   "notify_members": false,
   "presentation": {

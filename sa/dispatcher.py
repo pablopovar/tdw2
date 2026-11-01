@@ -45,9 +45,11 @@ def execute(case, request):
     contract = specs[action]
     validate_action_args(contract, args)
     canonical = {'version': CONFIG['sa']['protocol_version'], 'case': case, 'args': args}
+    timeout = CONFIG['sa']['action_timeout_seconds_by_action'].get(
+        action, CONFIG['sa']['action_timeout_seconds'])
     try:
         proc = subprocess.run([str(ACTIONS_DIR/action)], input=json.dumps(canonical), text=True,
-                              capture_output=True, timeout=CONFIG['sa']['action_timeout_seconds'], cwd=ROOT)
+                              capture_output=True, timeout=timeout, cwd=ROOT)
     except subprocess.TimeoutExpired as exc:
         raise ValueError(f'SA action {action} timed out.') from exc
     if len(proc.stdout.encode()) > CONFIG['sa']['max_result_bytes']:

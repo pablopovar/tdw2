@@ -38,6 +38,8 @@ def load_members():
                     'activation', 'can_submit_review_items','response_schema', 'event_sources', 'prompt_refs'}
         if not isinstance(member, dict) or required - member.keys():
             raise RuntimeError(f'Incomplete chat member definition: {item}')
+        member.setdefault('feed_turn_mode', 'append')
+        member.setdefault('living_key', member.get('id'))
         if member['id'] != item.stem or not isinstance(member['display_name'], str) or not member['display_name']:
             raise RuntimeError(f'Chat member ID or display name is invalid: {item}')
         if member['id'] in members: raise RuntimeError(f'Duplicate chat member ID: {member["id"]}')
@@ -92,6 +94,11 @@ def load_members():
             raise RuntimeError(f'Invalid chat member policy or prompts: {item}')
         if any(name not in public_actions() for name in member['permitted_requests']):
             raise RuntimeError(f'Chat member requests unavailable or private SA actions: {item}')
+        if (member['feed_turn_mode'] not in {'append', 'living'} or
+            not isinstance(member['living_key'], str) or not member['living_key'].strip() or
+            (member['feed_turn_mode'] == 'living' and
+             (member['can_request_actions'] or member['can_submit_review_items']))):
+            raise RuntimeError(f'Invalid chat member feed-turn policy: {item}')
         member['prompt'] = '\n\n'.join([*(embedded_prompt(name) for name in member['prompt_refs']),
                                         member['prompt'].strip()])
         if member['enabled']: members[member['id']] = member

@@ -27,7 +27,7 @@ The Detective can propose one structured SA action as part of its reply. The fee
 
 Click the friendly icon on an SA turn to append a deterministic, human-readable view as a TDW feed turn. This is a platform function, not an AI member. The raw SA turn stays the original result. The rendered turn links back to it and is excluded from member evidence context.
 
-Pumbaa observes surfaced feed material and can submit cited questions or provisional interpretations to the separate intake/review queue. The queue does not clutter the main feed. A human can approve, reject, or defer each proposal. Approval appends the human-approved answer to the main feed; Pumbaa cannot approve its own work. Mention `@evidence_synthesist` to ask the separate constrained synthesis member to work only from supplied SA result turns.
+Mention `@evidence_synthesist` to ask the separate constrained synthesis member to work only from supplied SA result turns. Mention `@casebook review` to route the current living Casebook to the Auditor; the audited Casebook is then refreshed in place.
 
 ## Component contracts
 
@@ -54,4 +54,4 @@ python3 -B -m unittest discover -s tests -v
 docker compose config
 ```
 
-The fixture tests compare public actions run directly and through the TDW dispatcher; exercise explicit document/page scope, proximity, saved searches, coverage, links, feed presentation, member handoff, and the human review queue. For end-to-end acceptance, build and run Compose on a host with a reachable Ollama service, then test a disposable case through creation, description, upload, processing, search, readable presentation, review, approval, and case deletion. See [AUDIT.md](AUDIT.md) for migration status and [CHALLENGE_WORKFLOWS.md](CHALLENGE_WORKFLOWS.md) for the three evidence investigation procedures.
+The fixture tests compare public actions run directly and through the TDW dispatcher; exercise explicit document/page scope, proximity, saved searches, coverage, links, feed presentation, member handoff, living turns, and audit routing. For end-to-end acceptance, build and run Compose on a host with a reachable Ollama service, then test a disposable case through creation, description, upload, processing, search, readable presentation, and case deletion. See [AUDIT.md](AUDIT.md) for migration status and [CHALLENGE_WORKFLOWS.md](CHALLENGE_WORKFLOWS.md) for the three evidence investigation procedures.

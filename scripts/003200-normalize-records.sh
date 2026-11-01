@@ -14,7 +14,10 @@ NORMALIZATION_DIR="${BASE_DIR}/${TDW_CASE_NORMALIZATION:?SA path is required}"
 DEBUG_DIR="${BASE_DIR}/${TDW_CASE_DEBUG:?SA path is required}"
 QUARANTINE_DIR="${DEBUG_DIR}/quarantine/broken-pdf"
 LOG_PATH="${DEBUG_DIR}/003200-normalize-records.log"
+BATCH_SIZE="${TDW_PROCESSING_BATCH_SIZE:-10}"
+DOCUMENT_TIMEOUT="${TDW_PROCESSING_DOCUMENT_TIMEOUT_SECONDS:-600}"
 PDF_INTEGRITY_LOG="${DEBUG_DIR}/003200-pdf-integrity.log"
+DOCUMENT_TIMING_LOG="${DEBUG_DIR}/processing-documents.tsv"
 
 if [ ! -d "$BASE_DIR" ]; then
   echo "ERROR: case does not exist: ${BASE_DIR}"
@@ -23,6 +26,11 @@ fi
 
 if [ ! -d "$INCOMING_DIR" ]; then
   echo "ERROR: incoming folder does not exist: ${INCOMING_DIR}"
+  exit 1
+fi
+
+if ! command -v timeout >/dev/null 2>&1; then
+  echo "ERROR: timeout is required but was not found."
   exit 1
 fi
 
@@ -96,7 +104,11 @@ unique_base_name() {
   echo
 } | tee -a "$LOG_PATH"
 
+touch "$DOCUMENT_TIMING_LOG"
+mapfile -d '' -t SOURCE_FILES < <(find "$INCOMING_DIR" -type f ! -name "README.txt" ! -name ".DS_Store" ! -name "Thumbs.db" ! -name "~$*" ! -name "*.tmp" ! -name "*.bak" -print0 | sort -z)
+TOTAL_DOCUMENTS="${#SOURCE_FILES[@]}"
 FOUND_COUNT=0
+DOCUMENT_FAILURE_COUNT=0
 PDF_SPLIT_COUNT=0
 COPIED_COUNT=0
 UNSUPPORTED_COUNT=0
@@ -104,10 +116,20 @@ PDF_OK_COUNT=0
 PDF_WARNING_COUNT=0
 PDF_QUARANTINED_COUNT=0
 
-while IFS= read -r -d '' SOURCE_FILE; do
+for SOURCE_FILE in "${SOURCE_FILES[@]}"; do
   FOUND_COUNT=$((FOUND_COUNT + 1))
-
+  BATCH_NUMBER=$(((FOUND_COUNT - 1) / BATCH_SIZE + 1))
+  if [ $(((FOUND_COUNT - 1) % BATCH_SIZE)) -eq 0 ]; then
+    BATCH_END=$((FOUND_COUNT + BATCH_SIZE - 1))
+    [ "$BATCH_END" -le "$TOTAL_DOCUMENTS" ] || BATCH_END="$TOTAL_DOCUMENTS"
+    echo "BATCH ${BATCH_NUMBER} started: $(date -Is) (${FOUND_COUNT}-${BATCH_END} of ${TOTAL_DOCUMENTS})" | tee -a "$LOG_PATH"
+  fi
+  DOCUMENT_STAGE_STARTED=$(date +%s)
   RELATIVE_PATH="${SOURCE_FILE#${INCOMING_DIR}/}"
+  DOCUMENT_UPSTREAM_SECONDS=$(awk -F '\t' -v key="$RELATIVE_PATH" '$1 == key {value=$2} END {print value}' "$DOCUMENT_TIMING_LOG")
+  [[ "$DOCUMENT_UPSTREAM_SECONDS" =~ ^[0-9]+$ ]] || DOCUMENT_UPSTREAM_SECONDS=0
+  echo "DOCUMENT NORMALIZATION STARTED: $(date -Is) | ${RELATIVE_PATH}" | tee -a "$LOG_PATH"
+
   RELATIVE_DIR="$(dirname "$RELATIVE_PATH")"
   ORIGINAL_BASENAME="$(basename "$SOURCE_FILE")"
   ORIGINAL_NAME="${ORIGINAL_BASENAME%.*}"
@@ -125,7 +147,8 @@ while IFS= read -r -d '' SOURCE_FILE; do
   mkdir -p "$TARGET_SUBDIR"
 
   SAFE_NAME="$(unique_base_name "$TARGET_SUBDIR" "$SAFE_NAME" "$EXTENSION_LOWER" "$SOURCE_FILE")"
-
+  DOCUMENT_KEY="${TARGET_SUBDIR#${NORMALIZATION_DIR}/}/${SAFE_NAME}"
+  [ "$TARGET_SUBDIR" != "$NORMALIZATION_DIR" ] || DOCUMENT_KEY="$SAFE_NAME"
   {
     echo "-----"
     echo "Incoming file: ${SOURCE_FILE}"
@@ -137,11 +160,30 @@ while IFS= read -r -d '' SOURCE_FILE; do
   case "$EXTENSION_LOWER" in
     pdf)
       CHECK_OUTPUT="$(mktemp)"
-
-      if qpdf --check "$SOURCE_FILE" >"$CHECK_OUTPUT" 2>&1; then
+      CHECK_REMAINING=$((DOCUMENT_TIMEOUT - DOCUMENT_UPSTREAM_SECONDS - ($(date +%s) - DOCUMENT_STAGE_STARTED)))
+      if [ "$CHECK_REMAINING" -le 0 ]; then
+        DOCUMENT_FAILURE_COUNT=$((DOCUMENT_FAILURE_COUNT + 1))
+        echo "DOCUMENT TIMED OUT: $(date -Is) | stage=integrity-check | limit=${DOCUMENT_TIMEOUT}s | file=${SOURCE_FILE}" | tee -a "$LOG_PATH"
+        rm -f "$CHECK_OUTPUT"
+        DOCUMENT_FINISHED=$(date +%s)
+        echo "DOCUMENT FINISHED: $(date -Is) | outcome=timed-out | elapsed=$((DOCUMENT_UPSTREAM_SECONDS + DOCUMENT_FINISHED - DOCUMENT_STAGE_STARTED))s | ${SOURCE_FILE#${INCOMING_DIR}/}" | tee -a "$LOG_PATH"
+        if [ $((FOUND_COUNT % BATCH_SIZE)) -eq 0 ] || [ "$FOUND_COUNT" -eq "$TOTAL_DOCUMENTS" ]; then echo "BATCH ${BATCH_NUMBER} finished: $(date -Is) | documents=${FOUND_COUNT}" | tee -a "$LOG_PATH"; fi
+        continue
+      fi
+      if timeout --signal=TERM --kill-after=10 "${CHECK_REMAINING}s" qpdf --check "$SOURCE_FILE" >"$CHECK_OUTPUT" 2>&1; then
         QPDF_CHECK_RC=0
       else
         QPDF_CHECK_RC=$?
+      fi
+
+      if [ "$QPDF_CHECK_RC" -eq 124 ] || [ "$QPDF_CHECK_RC" -eq 137 ]; then
+        DOCUMENT_FAILURE_COUNT=$((DOCUMENT_FAILURE_COUNT + 1))
+        echo "DOCUMENT TIMED OUT: $(date -Is) | stage=integrity-check | limit=${DOCUMENT_TIMEOUT}s | file=${SOURCE_FILE}" | tee -a "$LOG_PATH"
+        rm -f "$CHECK_OUTPUT"
+        DOCUMENT_FINISHED=$(date +%s)
+        echo "DOCUMENT FINISHED: $(date -Is) | outcome=timed-out | elapsed=$((DOCUMENT_UPSTREAM_SECONDS + DOCUMENT_FINISHED - DOCUMENT_STAGE_STARTED))s | ${SOURCE_FILE#${INCOMING_DIR}/}" | tee -a "$LOG_PATH"
+        if [ $((FOUND_COUNT % BATCH_SIZE)) -eq 0 ] || [ "$FOUND_COUNT" -eq "$TOTAL_DOCUMENTS" ]; then echo "BATCH ${BATCH_NUMBER} finished: $(date -Is) | documents=${FOUND_COUNT}" | tee -a "$LOG_PATH"; fi
+        continue
       fi
 
       case "$QPDF_CHECK_RC" in
@@ -200,6 +242,9 @@ while IFS= read -r -d '' SOURCE_FILE; do
           } | tee -a "$LOG_PATH" "$PDF_INTEGRITY_LOG"
 
           rm -f "$CHECK_OUTPUT"
+          DOCUMENT_FINISHED=$(date +%s)
+          echo "DOCUMENT FINISHED: $(date -Is) | outcome=quarantined | elapsed=$((DOCUMENT_UPSTREAM_SECONDS + DOCUMENT_FINISHED - DOCUMENT_STAGE_STARTED))s | ${SOURCE_FILE#${INCOMING_DIR}/}" | tee -a "$LOG_PATH"
+          if [ $((FOUND_COUNT % BATCH_SIZE)) -eq 0 ] || [ "$FOUND_COUNT" -eq "$TOTAL_DOCUMENTS" ]; then echo "BATCH ${BATCH_NUMBER} finished: $(date -Is) | documents=${FOUND_COUNT}" | tee -a "$LOG_PATH"; fi
           continue
           ;;
       esac
@@ -211,8 +256,32 @@ while IFS= read -r -d '' SOURCE_FILE; do
       if compgen -G "${TARGET_SUBDIR}/${SAFE_NAME}__p*.pdf" >/dev/null 2>&1; then
         echo "SKIP existing split pages: ${TARGET_SUBDIR}/${SAFE_NAME}__p*.pdf" | tee -a "$LOG_PATH"
       else
-        qpdf "$SOURCE_FILE" --warning-exit-0 --split-pages "$OUTPUT_PATTERN"
-        echo "SPLIT PDF TO PAGES: ${OUTPUT_PATTERN}" | tee -a "$LOG_PATH"
+        DOCUMENT_REMAINING=$((DOCUMENT_TIMEOUT - DOCUMENT_UPSTREAM_SECONDS - ($(date +%s) - DOCUMENT_STAGE_STARTED)))
+        if [ "$DOCUMENT_REMAINING" -le 0 ]; then
+          DOCUMENT_FAILURE_COUNT=$((DOCUMENT_FAILURE_COUNT + 1))
+          echo "DOCUMENT TIMED OUT: $(date -Is) | stage=split-pages | limit=${DOCUMENT_TIMEOUT}s | file=${SOURCE_FILE}" | tee -a "$LOG_PATH"
+          rm -f "${TARGET_SUBDIR}/${SAFE_NAME}"__page-*.pdf "${TARGET_SUBDIR}/${SAFE_NAME}"__p*.pdf
+          DOCUMENT_FINISHED=$(date +%s)
+          echo "DOCUMENT FINISHED: $(date -Is) | outcome=timed-out | elapsed=$((DOCUMENT_UPSTREAM_SECONDS + DOCUMENT_FINISHED - DOCUMENT_STAGE_STARTED))s | ${SOURCE_FILE#${INCOMING_DIR}/}" | tee -a "$LOG_PATH"
+          if [ $((FOUND_COUNT % BATCH_SIZE)) -eq 0 ] || [ "$FOUND_COUNT" -eq "$TOTAL_DOCUMENTS" ]; then echo "BATCH ${BATCH_NUMBER} finished: $(date -Is) | documents=${FOUND_COUNT}" | tee -a "$LOG_PATH"; fi
+          continue
+        fi
+        if timeout --signal=TERM --kill-after=10 "${DOCUMENT_REMAINING}s" qpdf "$SOURCE_FILE" --warning-exit-0 --split-pages "$OUTPUT_PATTERN"; then
+          echo "SPLIT PDF TO PAGES: ${OUTPUT_PATTERN}" | tee -a "$LOG_PATH"
+        else
+          SPLIT_RC=$?
+          rm -f "${TARGET_SUBDIR}/${SAFE_NAME}"__page-*.pdf "${TARGET_SUBDIR}/${SAFE_NAME}"__p*.pdf
+          DOCUMENT_FAILURE_COUNT=$((DOCUMENT_FAILURE_COUNT + 1))
+          if [ "$SPLIT_RC" -eq 124 ] || [ "$SPLIT_RC" -eq 137 ]; then
+            echo "DOCUMENT TIMED OUT: $(date -Is) | stage=split-pages | limit=${DOCUMENT_TIMEOUT}s | file=${SOURCE_FILE}" | tee -a "$LOG_PATH"
+          else
+            echo "DOCUMENT FAILED: $(date -Is) | stage=split-pages | exit=${SPLIT_RC} | file=${SOURCE_FILE}" | tee -a "$LOG_PATH"
+          fi
+          DOCUMENT_FINISHED=$(date +%s)
+          echo "DOCUMENT FINISHED: $(date -Is) | outcome=failed | elapsed=$((DOCUMENT_UPSTREAM_SECONDS + DOCUMENT_FINISHED - DOCUMENT_STAGE_STARTED))s | ${SOURCE_FILE#${INCOMING_DIR}/}" | tee -a "$LOG_PATH"
+          if [ $((FOUND_COUNT % BATCH_SIZE)) -eq 0 ] || [ "$FOUND_COUNT" -eq "$TOTAL_DOCUMENTS" ]; then echo "BATCH ${BATCH_NUMBER} finished: $(date -Is) | documents=${FOUND_COUNT}" | tee -a "$LOG_PATH"; fi
+          continue
+        fi
       fi
 
       PDF_SPLIT_COUNT=$((PDF_SPLIT_COUNT + 1))
@@ -229,8 +298,27 @@ while IFS= read -r -d '' SOURCE_FILE; do
           exit 1
         fi
       else
-        cp -p "$SOURCE_FILE" "$TARGET_PATH"
-        echo "COPIED THROUGH: ${SOURCE_FILE} -> ${TARGET_PATH}" | tee -a "$LOG_PATH"
+        COPY_REMAINING=$((DOCUMENT_TIMEOUT - DOCUMENT_UPSTREAM_SECONDS - ($(date +%s) - DOCUMENT_STAGE_STARTED)))
+        if [ "$COPY_REMAINING" -le 0 ]; then
+          DOCUMENT_FAILURE_COUNT=$((DOCUMENT_FAILURE_COUNT + 1))
+          echo "DOCUMENT TIMED OUT: $(date -Is) | stage=normalize-copy | limit=${DOCUMENT_TIMEOUT}s | file=${SOURCE_FILE}" | tee -a "$LOG_PATH"
+          if [ $((FOUND_COUNT % BATCH_SIZE)) -eq 0 ] || [ "$FOUND_COUNT" -eq "$TOTAL_DOCUMENTS" ]; then echo "BATCH ${BATCH_NUMBER} finished: $(date -Is) | documents=${FOUND_COUNT}" | tee -a "$LOG_PATH"; fi
+          continue
+        fi
+        if timeout --signal=TERM --kill-after=10 "${COPY_REMAINING}s" cp -p "$SOURCE_FILE" "$TARGET_PATH"; then
+          echo "COPIED THROUGH: ${SOURCE_FILE} -> ${TARGET_PATH}" | tee -a "$LOG_PATH"
+        else
+          COPY_RC=$?
+          rm -f "$TARGET_PATH"
+          DOCUMENT_FAILURE_COUNT=$((DOCUMENT_FAILURE_COUNT + 1))
+          if [ "$COPY_RC" -eq 124 ] || [ "$COPY_RC" -eq 137 ]; then
+            echo "DOCUMENT TIMED OUT: $(date -Is) | stage=normalize-copy | limit=${DOCUMENT_TIMEOUT}s | file=${SOURCE_FILE}" | tee -a "$LOG_PATH"
+          else
+            echo "DOCUMENT FAILED: $(date -Is) | stage=normalize-copy | exit=${COPY_RC} | file=${SOURCE_FILE}" | tee -a "$LOG_PATH"
+          fi
+          if [ $((FOUND_COUNT % BATCH_SIZE)) -eq 0 ] || [ "$FOUND_COUNT" -eq "$TOTAL_DOCUMENTS" ]; then echo "BATCH ${BATCH_NUMBER} finished: $(date -Is) | documents=${FOUND_COUNT}" | tee -a "$LOG_PATH"; fi
+          continue
+        fi
       fi
 
       COPIED_COUNT=$((COPIED_COUNT + 1))
@@ -242,16 +330,15 @@ while IFS= read -r -d '' SOURCE_FILE; do
       ;;
   esac
 
-done < <(
-  find "$INCOMING_DIR" -type f \
-    ! -name "README.txt" \
-    ! -name ".DS_Store" \
-    ! -name "Thumbs.db" \
-    ! -name "~$*" \
-    ! -name "*.tmp" \
-    ! -name "*.bak" \
-    -print0
-)
+  DOCUMENT_FINISHED=$(date +%s)
+  DOCUMENT_TOTAL_SECONDS=$((DOCUMENT_UPSTREAM_SECONDS + DOCUMENT_FINISHED - DOCUMENT_STAGE_STARTED))
+  printf '%s\t%s\n' "$DOCUMENT_KEY" "$DOCUMENT_TOTAL_SECONDS" >> "$DOCUMENT_TIMING_LOG"
+  DOCUMENT_FINISHED=$(date +%s)
+  echo "DOCUMENT FINISHED: $(date -Is) | elapsed=${DOCUMENT_TOTAL_SECONDS}s | ${SOURCE_FILE#${INCOMING_DIR}/}" | tee -a "$LOG_PATH"
+  if [ $((FOUND_COUNT % BATCH_SIZE)) -eq 0 ] || [ "$FOUND_COUNT" -eq "$TOTAL_DOCUMENTS" ]; then
+    echo "BATCH ${BATCH_NUMBER} finished: $(date -Is) | documents=${FOUND_COUNT}" | tee -a "$LOG_PATH"
+  fi
+done
 
 {
   echo
@@ -259,6 +346,8 @@ done < <(
   echo "PDF integrity clean: ${PDF_OK_COUNT}"
   echo "PDF integrity warnings: ${PDF_WARNING_COUNT}"
   echo "PDF files quarantined: ${PDF_QUARANTINED_COUNT}"
+  echo "Documents failed or timed out: ${DOCUMENT_FAILURE_COUNT}"
+  echo "Document timing map: ${DOCUMENT_TIMING_LOG}"
   echo "PDF files split: ${PDF_SPLIT_COUNT}"
   echo "Files copied through: ${COPIED_COUNT}"
   echo "Unsupported files skipped: ${UNSUPPORTED_COUNT}"

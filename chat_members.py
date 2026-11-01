@@ -1,6 +1,7 @@
 """TDW event dispatch for configurable AI chat members."""
 import hashlib
 import json
+import re
 import sys
 import time
 from urllib.request import Request, urlopen
@@ -102,6 +103,10 @@ def context(member, case, history, event_type):
                          'content': rendered})
         remaining -= len(rendered)
     messages.extend(reversed(selected))
+    if event_type == 'sa.result':
+        messages.append({'role':'user','content':
+                         'The final SA feed event above triggered this turn. Address that newest result first. '
+                         'State what it newly establishes, changes, contradicts, or leaves unresolved before relying on older material.'})
     return messages
 
 
@@ -200,6 +205,13 @@ def invoke(case, member, messages, structured):
                     elapsed_ms=round((time.time()-started)*1000, 3), raw_response=raw)
         if not structured:
             forbidden = ('<|start|>', '<|channel|>', '<|message|>', '<|end|>')
+            # A model may echo a feed event. Only its text belongs in the feed.
+            try:
+                envelope = json.loads(raw)
+            except (ValueError, TypeError):
+                envelope = None
+            if isinstance(envelope, dict) and isinstance(envelope.get('body'), dict) and isinstance(envelope['body'].get('text'), str):
+                raw = envelope['body']['text']
             if isinstance(raw, str) and raw.strip() and not any(token in raw for token in forbidden):
                 return {'text': raw, 'action': '', 'args': {}, 'review_items': [], 'review_updates': []}
             last_reason = (f'{member["display_name"]} exposed model-control markup.'
@@ -240,17 +252,25 @@ def dispatch(case, event_type, history, append, sa_reply, causation_id=None, dep
     latest_human = next((event for event in reversed(events)
                          if event['speaker'] == CONFIG['chat']['human_speaker']), None)
     trigger_text = latest_human['body'].get('text', '') if latest_human else ''
-    mentioned = [member for member in MEMBERS.values()
-                 if event_type == 'user.message' and member['activation']['mode'] == 'mention'
-                 and member['activation']['token'].casefold() in trigger_text.casefold()]
+    handles = set(re.findall(r'(?<![\w@])@([\w-]+)\b', trigger_text.casefold())) if event_type == 'user.message' else set()
+    aliases = {member['id']: {member['id'].casefold(), member['activation'].get('token', '').lstrip('@').casefold()} for member in MEMBERS.values()}
+    unknown = handles - set().union(*aliases.values()) if aliases else handles
+    if unknown:
+        append(case, CONFIG['chat']['system_speaker'], {'text': 'Unknown or disabled member: ' + ', '.join('@' + name for name in sorted(unknown))})
+        return
+    mentioned = [member for member in MEMBERS.values() if handles & aliases[member['id']]]
+    casebook_review = bool(event_type == 'user.message' and handles == {'casebook'} and
+                           re.search(r'(?<!\w)@casebook\s+review\b', trigger_text, re.IGNORECASE))
+    if casebook_review:
+        mentioned = [MEMBERS['auditor']] if 'auditor' in MEMBERS else []
     for member in MEMBERS.values():
-        if event_type not in member['events']: continue
-        accepted_sources = member['event_sources'].get(event_type, [])
-        if accepted_sources and source_member_id not in accepted_sources: continue
         if mentioned:
             if member not in mentioned: continue
-        elif member['activation']['mode'] != 'always':
-            continue
+        else:
+            if event_type not in member['events']: continue
+            accepted_sources = member['event_sources'].get(event_type, [])
+            if accepted_sources and source_member_id not in accepted_sources: continue
+            if member['activation']['mode'] != 'always': continue
         allow_action = event_type in member['request_events'] and member['can_request_actions'] and member['max_sa_actions_per_turn'] > 0
         messages = context(member, case, history, event_type)
         messages[0]['content'] += '\n' + (member['request_prompt'] if allow_action else member['discussion_prompt'])
@@ -290,5 +310,5 @@ def dispatch(case, event_type, history, append, sa_reply, causation_id=None, dep
             if delivery != 'automatic':
                 continue
             result = sa_reply(case, request, causation_id, message_id)
-            if result.get('status') == 'ok' and contracts()[action].get('notify_members'):
+            if contracts()[action].get('notify_members'):
                 dispatch(case, 'sa.result', history, append, sa_reply, causation_id, depth+1)

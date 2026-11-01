@@ -16,9 +16,9 @@ def load():
     except (OSError, ValueError) as exc:
         raise RuntimeError(f'Invalid TDW configuration {CONFIG_PATH}: {exc}') from exc
     required = {
-        'server': ('host', 'port', 'poll_interval_ms', 'request_limit_bytes', 'upload_limit_bytes', 'upload_chunk_bytes', 'document_stream_chunk_bytes', 'sqlite_timeout_seconds'),
+        'server': ('host', 'port', 'request_limit_bytes', 'upload_limit_bytes', 'upload_chunk_bytes', 'document_stream_chunk_bytes', 'sqlite_timeout_seconds'),
         'paths': ('workspace', 'cases', 'chat_db', 'sa_search_db', 'case_uploads', 'case_notes', 'case_processing', 'case_incoming', 'case_normalization', 'case_extracted', 'case_text', 'case_index_dir', 'case_index', 'case_debug', 'case_history', 'case_permalinks'),
-        'sa': ('protocol_version', 'action_timeout_seconds', 'max_result_bytes', 'document_url_prefix', 'document_chunk_bytes', 'transfer_dir', 'index_fallback_glob', 'excluded_filename', 'snippet_chars', 'file_count_preview', 'term_location_chars', 'term_locations_per_term', 'match_line_chars', 'saved_search_hit_limit', 'saved_search_passage_chars', 'error_preview_chars', 'processing_warning_limit', 'processing_warning_log_names', 'processing_warning_markers', 'processing_log_chars', 'processing_log_name', 'coverage_preview', 'index_chunk_lines', 'index_overlap_lines', 'processing_stages'),
+        'sa': ('protocol_version', 'action_timeout_seconds', 'action_timeout_seconds_by_action', 'processing_batch_size', 'processing_document_timeout_seconds', 'max_result_bytes', 'document_url_prefix', 'document_chunk_bytes', 'transfer_dir', 'index_fallback_glob', 'excluded_filename', 'snippet_chars', 'file_count_preview', 'term_location_chars', 'term_locations_per_term', 'match_line_chars', 'saved_search_hit_limit', 'saved_search_passage_chars', 'error_preview_chars', 'processing_warning_limit', 'processing_warning_log_names', 'processing_warning_markers', 'processing_log_chars', 'processing_log_name', 'coverage_preview', 'index_chunk_lines', 'index_overlap_lines', 'processing_stages'),
         'models': ('ollama_url', 'request_timeout_seconds', 'format_retries', 'member_diagnostic_log_name'),
         'prompts': ('embeddable',),
         'debug': ('enabled', 'delete_confirmation', 'remove_turn_confirmation', 'remove_turn_final_question', 'trace_directory', 'trace_filename_template', 'trace_timestamp_format', 'container_log_directory', 'container_log_filename_template', 'container_log_timestamp_format'),
@@ -40,14 +40,18 @@ def load():
     for name in ('host',):
         if not isinstance(data['server'][name], str) or not data['server'][name]:
             raise RuntimeError(f'TDW configuration server.{name} must be a nonempty string.')
-    for section, names in {'server': ('port', 'poll_interval_ms', 'request_limit_bytes', 'upload_limit_bytes', 'upload_chunk_bytes', 'document_stream_chunk_bytes', 'sqlite_timeout_seconds'),
-                           'sa': ('protocol_version', 'action_timeout_seconds', 'max_result_bytes', 'document_chunk_bytes', 'snippet_chars', 'file_count_preview', 'term_location_chars', 'term_locations_per_term', 'match_line_chars', 'saved_search_hit_limit', 'saved_search_passage_chars', 'error_preview_chars', 'processing_warning_limit', 'processing_log_chars', 'coverage_preview', 'index_chunk_lines'),
+    for section, names in {'server': ('port', 'request_limit_bytes', 'upload_limit_bytes', 'upload_chunk_bytes', 'document_stream_chunk_bytes', 'sqlite_timeout_seconds'),
+                           'sa': ('protocol_version', 'action_timeout_seconds', 'processing_batch_size', 'processing_document_timeout_seconds', 'max_result_bytes', 'document_chunk_bytes', 'snippet_chars', 'file_count_preview', 'term_location_chars', 'term_locations_per_term', 'match_line_chars', 'saved_search_hit_limit', 'saved_search_passage_chars', 'error_preview_chars', 'processing_warning_limit', 'processing_log_chars', 'coverage_preview', 'index_chunk_lines'),
                            'models': ('request_timeout_seconds', 'format_retries'),
                            'chat': ('max_event_hops', 'prompt_history_limit', 'prompt_content_limit_chars', 'saved_prompt_name_limit_chars', 'message_limit_chars', 'member_event_limit_chars', 'case_name_max_chars'),
                            'onboarding': ('document_description_limit_chars',)}.items():
         for name in names:
             if type(data[section][name]) is not int or data[section][name] < 1:
                 raise RuntimeError(f'TDW configuration {section}.{name} must be a positive integer.')
+    overrides = data['sa']['action_timeout_seconds_by_action']
+    if not isinstance(overrides, dict) or any(not isinstance(name, str) or not name or
+            (value is not None and (type(value) is not int or value < 1)) for name, value in overrides.items()):
+        raise RuntimeError('TDW configuration sa.action_timeout_seconds_by_action must map action names to positive seconds or null.')
     for name, value in data['theme'].items():
         if not isinstance(value, str) or len(value) != 7 or value[0] != '#':
             raise RuntimeError(f'TDW theme {name} must be a hex color.')

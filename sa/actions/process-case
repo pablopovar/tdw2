@@ -20,6 +20,12 @@ def main(case, args):
             archived.append(old)
     logpath = base / CONFIG['paths']['case_debug'] / CONFIG['sa']['processing_log_name']
     env = processing_environment()
+    debug_dir = base / CONFIG['paths']['case_debug']
+    debug_dir.mkdir(parents=True, exist_ok=True)
+    stage_logs = [debug_dir / (Path(stage).stem + '.log') for stage in CONFIG['sa']['processing_stages']]
+    stage_logs.append(debug_dir / '003200-pdf-integrity.log')
+    for item in stage_logs:
+        item.write_text('')
     try:
         with logpath.open('w') as log:
             for stage in CONFIG['sa']['processing_stages']:
@@ -39,12 +45,19 @@ def main(case, args):
             (generation / old.name).rename(old)
         raise
     warnings = []
+    document_failures = []
+    for name in ('003100-process-incoming.log', '003200-normalize-records.log', '003300-extract-text.log'):
+        item = base / CONFIG['paths']['case_debug'] / name
+        if item.exists():
+            document_failures.extend(line.strip() for line in item.read_text(errors='replace').splitlines()
+                                     if 'DOCUMENT TIMED OUT:' in line or 'DOCUMENT FAILED:' in line)
     for name in CONFIG['sa']['processing_warning_log_names']:
         item = base / CONFIG['paths']['case_debug'] / name
         if item.exists():
             warnings.extend(line for line in item.read_text(errors='replace').splitlines()
                             if any(word in line for word in CONFIG['sa']['processing_warning_markers']))
     return {'searchable_documents': len(files(case)), 'warnings': warnings[:CONFIG['sa']['processing_warning_limit']],
-            'warning_count': len(warnings), 'log_available': True}
+            'warning_count': len(warnings), 'document_failures': document_failures,
+            'log_available': True}
 
 if __name__ == '__main__': run_action(main)

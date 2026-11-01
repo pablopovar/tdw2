@@ -21,8 +21,19 @@ WORK.mkdir(parents=True,exist_ok=True)
 DB = config_path('chat_db')
 LOCKS = {}
 LOCKS_LOCK = threading.Lock()
+FEED_CHANGES = threading.Condition()
+FEED_REVISIONS = {}
+JOB_REVISIONS = {}
+CASE_REMOVAL_REVISIONS = {}
 CASE_QUESTION = CONFIG['onboarding']['case_question']
 DOCUMENT_QUESTION = CONFIG['onboarding']['document_question']
+
+
+def notify_feed_changed(case, event='turn'):
+    with FEED_CHANGES:
+        revisions = {'turn':FEED_REVISIONS,'job':JOB_REVISIONS,'case-removed':CASE_REMOVAL_REVISIONS}
+        revisions[event][case] = revisions[event].get(case, 0) + 1
+        FEED_CHANGES.notify_all()
 
 
 def sa_operation(case, request, origin):
@@ -49,6 +60,8 @@ def connect():
 with connect() as c:
     c.executescript('''CREATE TABLE IF NOT EXISTS messages
       (id INTEGER PRIMARY KEY, case_name TEXT, speaker TEXT, body TEXT, created REAL);
+      CREATE TABLE IF NOT EXISTS case_registry
+      (case_name TEXT PRIMARY KEY, created REAL NOT NULL);
       CREATE TABLE IF NOT EXISTS jobs
       (case_name TEXT PRIMARY KEY, state TEXT, detail TEXT);
       CREATE TABLE IF NOT EXISTS case_onboarding
@@ -89,20 +102,64 @@ with connect() as c:
        status TEXT NOT NULL DEFAULT 'pending', human_answer TEXT NOT NULL DEFAULT '',
        decision_note TEXT NOT NULL DEFAULT '', created REAL NOT NULL, updated REAL NOT NULL,
        UNIQUE(case_name,source_message_id,item_index));
+      CREATE TABLE IF NOT EXISTS living_turns
+      (case_name TEXT NOT NULL, member_id TEXT NOT NULL, artifact_key TEXT NOT NULL,
+       message_id INTEGER NOT NULL UNIQUE, revision INTEGER NOT NULL, updated REAL NOT NULL,
+       PRIMARY KEY(case_name,member_id,artifact_key));
       CREATE INDEX IF NOT EXISTS review_queue_lookup ON review_queue(case_name,status,id);
       CREATE INDEX IF NOT EXISTS intake_questions_lookup ON intake_questions(case_name,status,id);''')
     c.execute("UPDATE jobs SET state='interrupted',detail='Server restarted; previous operation interrupted.' WHERE state='busy'")
 
 
-def append(case, speaker, body):
+def case_names():
     with connect() as c:
+        return [row['case_name'] for row in c.execute(
+            'SELECT case_name FROM case_registry ORDER BY case_name')]
+
+
+def case_exists(case):
+    if not isinstance(case, str) or not case:
+        return False
+    with connect() as c:
+        return c.execute('SELECT 1 FROM case_registry WHERE case_name=?', (case,)).fetchone() is not None
+
+
+def require_case(case):
+    if not case_exists(case):
+        raise ValueError('Choose an existing case.')
+
+
+def register_case(case):
+    with connect() as c:
+        c.execute('INSERT INTO case_registry(case_name,created) VALUES(?,?)', (case,time.time()))
+
+
+def append(case, speaker, body):
+    member = next((m for m in MEMBERS.values() if m['display_name'] == speaker), None)
+    living = bool(member and member.get('feed_turn_mode') == 'living')
+    stored_body = dict(body)
+    with connect() as c:
+        prior_history = _history_with_connection(c, case)
+        local_to_internal = {item['turn_number']: item['id'] for item in prior_history}
+        previous = None
+        revision = 1
+        if living:
+            previous = c.execute('''SELECT message_id,revision FROM living_turns
+                                    WHERE case_name=? AND member_id=? AND artifact_key=?''',
+                                 (case, member['id'], member['living_key'])).fetchone()
+            revision = previous['revision'] + 1 if previous else 1
+            stored_body.update(kind='living-member-artifact', artifact_key=member['living_key'],
+                               revision=revision)
         cursor = c.execute('INSERT INTO messages(case_name,speaker,body,created) VALUES(?,?,?,?)',
-                           (case,speaker,json.dumps(body,ensure_ascii=False),time.time()))
-        member = next((m for m in MEMBERS.values() if m['display_name'] == speaker), None)
+                           (case,speaker,json.dumps(stored_body,ensure_ascii=False),time.time()))
+        if living:
+            c.execute('''INSERT INTO living_turns(case_name,member_id,artifact_key,message_id,revision,updated)
+                         VALUES(?,?,?,?,?,?)
+                         ON CONFLICT(case_name,member_id,artifact_key) DO UPDATE SET
+                         message_id=excluded.message_id,revision=excluded.revision,updated=excluded.updated''',
+                      (case,member['id'],member['living_key'],cursor.lastrowid,revision,time.time()))
         if member and member.get('can_submit_review_items'):
             source_ids = set()
-            case_messages = c.execute('SELECT id,speaker FROM messages WHERE case_name=? ORDER BY id', (case,)).fetchall()
-            local_to_internal = {turn: row['id'] for turn, row in enumerate(case_messages, 1)}
             review_items = body.get('review_items', [])
             review_updates = body.get('review_updates', [])
             if (not isinstance(review_items, list) or not isinstance(review_updates, list) or
@@ -173,18 +230,46 @@ def append(case, speaker, body):
                 if not changed:
                     raise ValueError('The review specialist tried to update an unavailable queue item.')
     message_id = cursor.lastrowid
-    debug_trace(case, 'feed.turn.appended', message_id=message_id, speaker=speaker, body=body)
+    notify_feed_changed(case)
+    debug_trace(case, 'feed.turn.appended',
+                message_id=message_id, previous_message_id=previous['message_id'] if previous else None,
+                speaker=speaker, body=stored_body)
     return message_id
 
 
-def history(case):
-    with connect() as c:
-        rows = c.execute('SELECT * FROM messages WHERE case_name=? ORDER BY id',(case,)).fetchall()
-    id_to_turn = {row['id']: turn for turn, row in enumerate(rows, 1)}
+def _history_with_connection(c, case):
+    rows = c.execute('SELECT * FROM messages WHERE case_name=? ORDER BY id',(case,)).fetchall()
+    living_ids = {row['message_id'] for row in c.execute(
+        'SELECT message_id FROM living_turns WHERE case_name=?',(case,))}
+    current_presentations = {row['presentation_message_id'] for row in c.execute(
+        'SELECT presentation_message_id FROM presentations WHERE case_name=?',(case,))}
+    hidden = set()
+    request_status = {}
+    for row in rows:
+        body = json.loads(row['body'])
+        if not isinstance(body, dict):
+            continue
+        kind = body.get('kind')
+        if kind == 'feed-tombstone':
+            hidden.update(value for value in body.get('message_ids', []) if type(value) is int)
+        elif kind == 'living-member-artifact' and row['id'] not in living_ids:
+            hidden.add(row['id'])
+        elif kind == 'sa-presentation' and row['id'] not in current_presentations:
+            hidden.add(row['id'])
+        elif kind == 'request-status-event':
+            request_status[body.get('request_message_id')] = body.get('request_status')
+            hidden.add(row['id'])
+    hidden.update(row['id'] for row in rows
+                  if isinstance(json.loads(row['body']),dict) and
+                  json.loads(row['body']).get('kind') in {'feed-tombstone','request-status-event'})
+    visible_rows = [row for row in rows if row['id'] not in hidden]
+    id_to_turn = {row['id']: turn for turn, row in enumerate(visible_rows, 1)}
     result = []
-    for turn, row in enumerate(rows, 1):
+    for turn, row in enumerate(visible_rows, 1):
         body = json.loads(row['body'])
         if isinstance(body, dict):
+            if row['id'] in request_status:
+                body['request_status'] = request_status[row['id']]
             if body.get('requested_by_message_id') in id_to_turn:
                 body['requested_by_turn_number'] = id_to_turn[body['requested_by_message_id']]
             if body.get('kind') == 'sa-presentation' and body.get('source_message_id') in id_to_turn:
@@ -193,6 +278,11 @@ def history(case):
                 body['source_turn_ids'] = [id_to_turn[mid] for mid in body.get('source_turn_ids', []) if mid in id_to_turn]
         result.append(dict(row, turn_number=turn, body=body))
     return result
+
+
+def history(case):
+    with connect() as c:
+        return _history_with_connection(c, case)
 
 
 def feed_view(events):
@@ -215,8 +305,14 @@ def get_review_queue(case):
                             FROM review_queue WHERE case_name=? ORDER BY
                             CASE status WHEN 'pending' THEN 0 WHEN 'resolved_pending_approval' THEN 0 WHEN 'rejected_pending_revision' THEN 0 ELSE 1 END,
                             id''', (case,)).fetchall()
-    internal_to_turn = {message['id']: message['turn_number'] for message in history(case)}
-    return [dict(row, source_turn_ids=[internal_to_turn[mid] for mid in json.loads(row['source_turn_ids']) if mid in internal_to_turn]) for row in rows]
+    visible = {message['id']: message['turn_number'] for message in history(case)}
+    result = []
+    for row in rows:
+        source_ids = json.loads(row['source_turn_ids'])
+        if row['source_message_id'] not in visible or any(mid not in visible for mid in source_ids):
+            continue
+        result.append(dict(row, source_turn_ids=[visible[mid] for mid in source_ids]))
+    return result
 
 
 def decide_review_item(case, queue_id, decision, answer='', note=''):
@@ -253,7 +349,9 @@ def decide_review_item(case, queue_id, decision, answer='', note=''):
                 'text':text,'source_turn_ids':json.loads(row['source_turn_ids'])}
         cursor = c.execute('INSERT INTO messages(case_name,speaker,body,created) VALUES(?,?,?,?)',
                            (case,CONFIG['chat']['human_speaker'],json.dumps(body,ensure_ascii=False),time.time()))
-        return {'message_id':cursor.lastrowid,'status':status_value,'human_answer':accepted}
+        result = {'message_id':cursor.lastrowid,'status':status_value,'human_answer':accepted}
+    notify_feed_changed(case)
+    return result
 
 
 def present_sa_message(case, source_message_id):
@@ -266,6 +364,9 @@ def present_sa_message(case, source_message_id):
                         (source_message_id, case)).fetchone()
         if not row or row['speaker'] != CONFIG['chat']['sa_speaker']:
             raise ValueError('The selected turn is not a Search Authority result in this case.')
+        visible_ids = {item['id'] for item in _history_with_connection(c, case)}
+        if source_message_id not in visible_ids:
+            raise ValueError('The selected Search Authority result is hidden from the current feed.')
         result = json.loads(row['body'])
         contract = sa_contracts().get(result.get('action'))
         readable = present_sa_result(result, contract)
@@ -277,24 +378,23 @@ def present_sa_message(case, source_message_id):
             presentation_id = existing['presentation_message_id']
             saved = c.execute('SELECT body FROM messages WHERE id=? AND case_name=?',
                               (presentation_id, case)).fetchone()
-            refreshed = not saved or json.loads(saved['body']) != body
-            if not saved:
-                # Repair a stale index row without ever altering the SA source turn.
+            if saved and json.loads(saved['body']) == body and presentation_id in visible_ids:
+                return {'message_id': presentation_id, 'already_presented': True, 'refreshed': False}
+            else:
                 cursor = c.execute('INSERT INTO messages(case_name,speaker,body,created) VALUES(?,?,?,?)',
                                    (case, CONFIG['chat']['workbench_speaker'],
                                     json.dumps(body, ensure_ascii=False), time.time()))
                 presentation_id = cursor.lastrowid
                 c.execute('UPDATE presentations SET presentation_message_id=? WHERE case_name=? AND source_message_id=?',
                           (presentation_id, case, source_message_id))
-            elif refreshed:
-                c.execute('UPDATE messages SET body=? WHERE id=? AND case_name=?',
-                          (json.dumps(body, ensure_ascii=False), presentation_id, case))
-            return {'message_id': presentation_id, 'already_presented': True, 'refreshed': refreshed}
+            notify_feed_changed(case)
+            return {'message_id': presentation_id, 'already_presented': True, 'refreshed': True}
         cursor = c.execute('INSERT INTO messages(case_name,speaker,body,created) VALUES(?,?,?,?)',
                            (case, CONFIG['chat']['workbench_speaker'],
                             json.dumps(body, ensure_ascii=False), time.time()))
         c.execute('INSERT INTO presentations(case_name,source_message_id,presentation_message_id,created) VALUES(?,?,?,?)',
                   (case, source_message_id, cursor.lastrowid, time.time()))
+        notify_feed_changed(case)
         return {'message_id': cursor.lastrowid, 'already_presented': False}
 
 
@@ -304,10 +404,11 @@ def _debug_turn_deletion_plan(c, case, turn_numbers):
         raise ValueError('Choose one or more valid case-local turn numbers.')
     turn_numbers = sorted(set(turn_numbers))
     rows = c.execute('SELECT id,speaker,body FROM messages WHERE case_name=? ORDER BY id', (case,)).fetchall()
-    if any(turn > len(rows) for turn in turn_numbers):
+    visible = _history_with_connection(c, case)
+    if any(turn > len(visible) for turn in turn_numbers):
         raise ValueError('A selected turn does not exist in this case.')
-    original_turns = {row['id']: index for index, row in enumerate(rows, 1)}
-    targets = {rows[turn - 1]['id'] for turn in turn_numbers}
+    original_turns = {row['id']: row['turn_number'] for row in visible}
+    targets = {visible[turn - 1]['id'] for turn in turn_numbers}
     to_delete, reasons = set(targets), {target: 'selected turn' for target in targets}
     changed = True
     while changed:
@@ -332,8 +433,10 @@ def _debug_turn_deletion_plan(c, case, turn_numbers):
     review_rows = c.execute('SELECT id,source_message_id,source_turn_ids FROM review_queue WHERE case_name=?', (case,)).fetchall()
     review_ids = [row['id'] for row in review_rows if row['source_message_id'] in to_delete or
                   any(mid in to_delete for mid in json.loads(row['source_turn_ids']))]
-    feed_turns = [{'turn_number': original_turns[row['id']], 'speaker': row['speaker'],
-                   'reason': reasons[row['id']]} for row in rows if row['id'] in to_delete]
+    visible_by_id = {row['id']: row for row in visible}
+    feed_turns = [{'turn_number': original_turns[mid], 'speaker': visible_by_id[mid]['speaker'],
+                   'reason': reasons[mid]} for mid in to_delete if mid in visible_by_id]
+    feed_turns.sort(key=lambda item: item['turn_number'])
     return {'target_message_ids': sorted(targets), 'message_ids': sorted(to_delete),
             'feed_turns': feed_turns,
             'review_items': [{'queue_id': item_id, 'reason': 'references a removed feed turn'} for item_id in review_ids]}
@@ -347,7 +450,7 @@ def preview_debug_turn_deletion(case, turn_numbers):
 
 
 def delete_debug_turn(case, turn_numbers):
-    """Delete one feed turn and explicitly linked platform state. Debug mode only."""
+    """Append a tombstone that hides one feed turn and its dependents. Debug mode only."""
     if not debug_enabled():
         raise FileNotFoundError('Not found')
     with connect() as c:
@@ -355,16 +458,15 @@ def delete_debug_turn(case, turn_numbers):
         plan = _debug_turn_deletion_plan(c, case, turn_numbers)
         ids = plan['message_ids']
         review_ids = [item['queue_id'] for item in plan['review_items']]
-        if review_ids:
-            c.execute('DELETE FROM review_queue WHERE id IN (' + ','.join('?' for _ in review_ids) + ')', review_ids)
-        placeholders = ','.join('?' for _ in ids)
-        c.execute(f'DELETE FROM presentations WHERE case_name=? AND (source_message_id IN ({placeholders}) OR presentation_message_id IN ({placeholders}))',
-                  (case, *ids, *ids))
-        c.execute(f'DELETE FROM messages WHERE case_name=? AND id IN ({placeholders})', (case, *ids))
+        tombstone = {'kind':'feed-tombstone','message_ids':ids,
+                     'requested_turn_numbers':sorted(set(turn_numbers))}
+        c.execute('INSERT INTO messages(case_name,speaker,body,created) VALUES(?,?,?,?)',
+                  (case,CONFIG['chat']['workbench_speaker'],json.dumps(tombstone),time.time()))
+    notify_feed_changed(case)
     result = {'deleted_message_ids': ids,
               'deleted_turn_numbers': [item['turn_number'] for item in plan['feed_turns']],
               'deleted_review_items': review_ids}
-    debug_trace(case, 'debug.turns.deleted', requested_turn_numbers=turn_numbers, **result)
+    debug_trace(case, 'debug.turns.hidden', requested_turn_numbers=turn_numbers, **result)
     return result
 
 
@@ -373,6 +475,8 @@ def status(case, state=None, detail=''):
         if state:
             c.execute('INSERT OR REPLACE INTO jobs VALUES(?,?,?)',(case,state,detail))
         r = c.execute('SELECT state,detail FROM jobs WHERE case_name=?',(case,)).fetchone()
+    if state:
+        notify_feed_changed(case,'job')
     return dict(r) if r else {'state':'idle','detail':''}
 
 
@@ -499,10 +603,11 @@ def save_case_description(case, description):
 def clear_case_feed(case):
     """Remove TDW-owned state after SA has removed the case and its searches."""
     with connect() as c:
-        for table in ('review_queue','presentations','intake_questions', 'intake_documents', 'messages', 'jobs',
+        for table in ('review_queue','presentations','living_turns','intake_questions', 'intake_documents', 'messages', 'jobs',
                       'case_onboarding', 'case_descriptions', 'upload_descriptions',
-                      'search_reviews', 'prompt_history'):
+                      'search_reviews', 'prompt_history','case_registry'):
             c.execute(f'DELETE FROM {table} WHERE case_name=?', (case,))
+    notify_feed_changed(case,'case-removed')
 
 
 def upload_descriptions(case):
@@ -517,8 +622,10 @@ REVIEW_LABELS = {**CONFIG['reviews']['legacy_labels'], **CONFIG['reviews']['labe
 def search_review_state(case, run_id):
     source_turn=next((m for m in reversed(history(case)) if m['speaker']==CONFIG['chat']['sa_speaker'] and m['body'].get('run_id')==run_id),None)
     if not source_turn: raise ValueError('Saved search source turn was not found in this case feed.')
-    unit=source_turn['body'].get('search_unit')
-    summary = sa_operation(case, {'action': 'search-coverage', 'args': {'run_id': run_id, 'search_unit':unit,'offset':0,'limit':1}}, 'search-review-state')
+    # Refresh is a read-only projection of surfaced feed data. Coverage not
+    # included in the triggering SA result is available only through an
+    # explicit Search Authority action, never by polling /api/chat.
+    summary = source_turn['body']
     with connect() as c:
         rows = c.execute('SELECT seq,label FROM search_reviews WHERE case_name=? AND run_id=?',
                          (case,run_id)).fetchall()
@@ -579,48 +686,138 @@ def sa_reply(case,request,causation_id=None,requested_by_message_id=None):
     return result
 
 
+def _record_request_status(case, message_id, status):
+    body = {'kind':'request-status-event','request_message_id':message_id,'request_status':status}
+    with connect() as c:
+        c.execute('INSERT INTO messages(case_name,speaker,body,created) VALUES(?,?,?,?)',
+                  (case,CONFIG['chat']['workbench_speaker'],json.dumps(body,ensure_ascii=False),time.time()))
+    notify_feed_changed(case)
+
+
 def run_member_request(case, message_id):
     """Run one human-clicked, structured request created by an AI member."""
     if type(message_id) is not int or message_id < 1:
         raise ValueError('Choose a valid proposed SA request.')
-    with connect() as c:
-        row = c.execute('SELECT speaker,body FROM messages WHERE id=? AND case_name=?',
-                        (message_id,case)).fetchone()
-        if not row:
-            raise ValueError('The proposed SA request was not found in this case.')
-        body = json.loads(row['body'])
-        request = body.get('request')
-        if (not body.get('member_id') or body.get('request_delivery') != 'one_click' or
-            body.get('request_status') != 'pending_user' or not isinstance(request,dict) or
-            request.get('action') not in public_actions() or not isinstance(request.get('args'),dict)):
-            raise ValueError('This proposed SA request is no longer available.')
-        body['request_status'] = 'running'
-        c.execute('UPDATE messages SET body=? WHERE id=? AND case_name=?',
-                  (json.dumps(body,ensure_ascii=False),message_id,case))
+    entry = next((item for item in history(case) if item['id']==message_id),None)
+    if not entry:
+        raise ValueError('The proposed SA request was not found in this case.')
+    body = entry['body']
+    if entry['speaker'] != CONFIG['chat']['human_speaker']:
+        raise ValueError('The selected turn is not a user-visible SA request.')
+    request = body.get('request')
+    if (not body.get('member_id') or body.get('request_delivery') != 'one_click' or
+        body.get('request_status') != 'pending_user' or not isinstance(request,dict) or
+        request.get('action') not in public_actions() or not isinstance(request.get('args'),dict)):
+        raise ValueError('This proposed SA request is no longer available.')
+    _record_request_status(case,message_id,'running')
     result = sa_reply(case,request,body.get('causation_id'),message_id)
-    with connect() as c:
-        row = c.execute('SELECT body FROM messages WHERE id=? AND case_name=?',(message_id,case)).fetchone()
-        if row:
-            body = json.loads(row['body'])
-            body['request_status'] = 'executed' if result.get('status') == 'ok' else 'failed'
-            c.execute('UPDATE messages SET body=? WHERE id=? AND case_name=?',
-                      (json.dumps(body,ensure_ascii=False),message_id,case))
-    if result.get('status') == 'ok' and sa_contracts()[request['action']].get('notify_members'):
+    _record_request_status(case,message_id,'executed' if result.get('status') == 'ok' else 'failed')
+    if sa_contracts()[request['action']].get('notify_members'):
         model_reply(case,False)
     return result
 
 
 def process(case):
     result = sa_operation(case, {'action': 'process-case', 'args': {}}, 'case-processing')
-    append(case, CONFIG['chat']['system_speaker'],
-           {'text': f'Processing finished. {result["searchable_documents"]} searchable documents.',
-            'kind': 'processing-complete'})
+    failures = result.get('document_failures', [])
+    warning_count = result.get('warning_count', 0)
+    if failures or warning_count:
+        details = []
+        if failures:
+            details.append(f'{len(failures)} document failure(s); affected documents were excluded from extracted text')
+        if warning_count:
+            details.append(f'{warning_count} processing warning(s)')
+        text = (f'Processing completed with {" and ".join(details)}. '
+                f'{result["searchable_documents"]} searchable documents were indexed. Open the processing log for file names, timestamps, and details.')
+        kind = 'processing-incomplete'
+    else:
+        text = f'Processing finished. {result["searchable_documents"]} searchable documents.'
+        kind = 'processing-complete'
+    append(case, CONFIG['chat']['system_speaker'], {'text': text, 'kind': kind})
 
 
 class Handler(BaseHTTPRequestHandler):
+    def log_request(self, code='-', size='-'):
+        try:
+            successful = 200 <= int(code) < 300
+        except (TypeError, ValueError):
+            successful = False
+        quiet_paths = CONFIG['server'].get('quiet_success_access_log_paths', [])
+        if successful and urlparse(self.path).path in quiet_paths:
+            return
+        super().log_request(code, size)
+
     def send_json(self,data,code=200):
         payload=json.dumps(data,ensure_ascii=False).encode()
         self.send_response(code);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(payload)));self.end_headers();self.wfile.write(payload)
+
+    def stream_feed_changes(self, case):
+        require_case(case)
+        self.send_response(200)
+        self.send_header('Content-Type','text/event-stream; charset=utf-8')
+        self.send_header('Cache-Control','no-cache, no-transform')
+        self.send_header('Connection','keep-alive')
+        self.send_header('X-Accel-Buffering','no')
+        self.end_headers()
+        try:
+            self.wfile.write(b': connected\n\n')
+            self.wfile.flush()
+            with FEED_CHANGES:
+                turn_revision = FEED_REVISIONS.get(case, 0)
+                job_revision = JOB_REVISIONS.get(case, 0)
+                removal_revision = CASE_REMOVAL_REVISIONS.get(case, 0)
+            last_event_id = ''
+            request_headers = getattr(self, 'headers', {})
+            if hasattr(request_headers, 'get'):
+                last_event_id = request_headers.get('Last-Event-ID', '')
+            try:
+                last_event_id = int(last_event_id) if last_event_id else None
+            except (TypeError, ValueError):
+                last_event_id = None
+            with connect() as c:
+                row = c.execute('SELECT MAX(id) AS id FROM messages WHERE case_name=?',(case,)).fetchone()
+                current_turn_id = row['id'] or 0
+            delivered_turn_id = current_turn_id if last_event_id is None else last_event_id
+            if last_event_id is not None and current_turn_id > last_event_id:
+                self.wfile.write(f'id: {current_turn_id}\nevent: turn\ndata: {{}}\n\n'.encode())
+                self.wfile.flush()
+                delivered_turn_id = current_turn_id
+            state = status(case)
+            self.wfile.write(('event: job\ndata: '+json.dumps(state,ensure_ascii=False)+'\n\n').encode())
+            self.wfile.flush()
+            if not case_exists(case):
+                self.wfile.write(b'event: case-removed\ndata: {}\n\n')
+                self.wfile.flush()
+                return
+            while True:
+                with FEED_CHANGES:
+                    FEED_CHANGES.wait_for(lambda:
+                        FEED_REVISIONS.get(case, 0) != turn_revision or
+                        JOB_REVISIONS.get(case, 0) != job_revision or
+                        CASE_REMOVAL_REVISIONS.get(case, 0) != removal_revision)
+                    current_turn = FEED_REVISIONS.get(case, 0)
+                    current_job = JOB_REVISIONS.get(case, 0)
+                    current_removal = CASE_REMOVAL_REVISIONS.get(case, 0)
+                if current_removal != removal_revision or not case_exists(case):
+                    self.wfile.write(b'event: case-removed\ndata: {}\n\n')
+                    self.wfile.flush()
+                    return
+                if current_job != job_revision:
+                    job_revision = current_job
+                    self.wfile.write(('event: job\ndata: '+json.dumps(status(case),ensure_ascii=False)+'\n\n').encode())
+                    self.wfile.flush()
+                if current_turn != turn_revision:
+                    turn_revision = current_turn
+                    with connect() as c:
+                        row = c.execute('SELECT MAX(id) AS id FROM messages WHERE case_name=?',(case,)).fetchone()
+                        current_turn_id = row['id'] or 0
+                    if current_turn_id > delivered_turn_id:
+                        delivered_turn_id = current_turn_id
+                        self.wfile.write(f'id: {current_turn_id}\nevent: turn\ndata: {{}}\n\n'.encode())
+                        self.wfile.flush()
+                removal_revision = current_removal
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            return
 
     def do_GET(self):
         try:
@@ -628,19 +825,14 @@ class Handler(BaseHTTPRequestHandler):
             if url.path=='/':
                 payload=(ROOT/'web/index.html').read_bytes()
                 self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8');self.end_headers();self.wfile.write(payload);return
-            if url.path=='/intake':
-                payload=(ROOT/'web/intake.html').read_bytes()
-                self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8');self.end_headers();self.wfile.write(payload);return
             if url.path=='/api/cases':
-                inventory=sa_operation('system', {'action':'case-inventory','args':{'list_cases':True}}, 'api.cases')
-                self.send_json({'cases':inventory['cases'], 'members':[
+                self.send_json({'cases':case_names(), 'members':[
                     {'id':m['id'],'display_name':m['display_name'],'model':m['model']} for m in MEMBERS.values()],
                     'actions':public_actions(), 'theme':CONFIG['theme'], 'dashboard':CONFIG['dashboard'],
                     'case_question':CASE_QUESTION,'document_question':DOCUMENT_QUESTION,
                     'review_labels':CONFIG['reviews']['labels'],
                     'document_description_limit':CONFIG['onboarding']['document_description_limit_chars'],
                     'message_limit':CONFIG['chat']['message_limit_chars'],
-                    'poll_interval_ms':CONFIG['server']['poll_interval_ms'],
                     'speakers':{'human':CONFIG['chat']['human_speaker'],'sa':CONFIG['chat']['sa_speaker'],
                                 'system':CONFIG['chat']['system_speaker'],'workbench':CONFIG['chat']['workbench_speaker']},
                     'upload_extensions':CONFIG['uploads']['extensions'],
@@ -654,6 +846,7 @@ class Handler(BaseHTTPRequestHandler):
                 if len(parts)!=4 or parts[0]!='cases' or parts[2] not in {'documents','pages'}:
                     self.send_json({'error':'Not found'},404);return
                 case_name,source_id=parts[1],parts[3]
+                require_case(case_name)
                 action='document-chunk' if parts[2]=='documents' else 'page-chunk'
                 id_field='document_id' if parts[2]=='documents' else 'page_id'
                 filename_field='filename' if parts[2]=='documents' else 'page'
@@ -677,37 +870,31 @@ class Handler(BaseHTTPRequestHandler):
                         'length':CONFIG['server']['document_stream_chunk_bytes']}}, 'source-stream')
                 return
             case=parse_qs(url.query).get('case',[''])[0]
+            if url.path=='/api/events':
+                self.stream_feed_changes(case);return
             if url.path=='/file':
+                require_case(case)
                 name=parse_qs(url.query).get('file',[''])[0]
                 ref=sa_operation(case,{'action':'document-link','args':{'document':name}}, 'legacy-file-redirect')
                 self.send_response(302);self.send_header('Location',ref['permalink'])
                 self.send_header('Cache-Control','no-store');self.end_headers();return
             if url.path=='/api/chat':
-                inventory=sa_operation(case, {'action':'case-inventory','args':{'list_cases':False}}, 'api.chat')
+                if case: require_case(case)
                 events=history(case)
                 latest_run=next((m['body'].get('run_id') for m in reversed(events)
                                  if m['speaker']==CONFIG['chat']['sa_speaker']
                                  and m['body'].get('run_id') and m['body'].get('status')=='ok'
                                  and 'search_unit' in m['body']),None)
                 search=search_review_state(case,latest_run) if latest_run else None
-                self.send_json({'messages':feed_view(events),'job':status(case),'searchable_documents':inventory['searchable_documents'],
-                    'documents':inventory['documents'],'onboarding':onboarding_stage(case),
+                self.send_json({'messages':feed_view(events),'job':status(case),'onboarding':onboarding_stage(case),
                     'search':search,
                     'case_question':CASE_QUESTION,'case_description':case_description(case),
                     'document_question':DOCUMENT_QUESTION,'upload_descriptions':upload_descriptions(case),
-                    'prompt_libraries':{kind:prompt_libraries(case,kind) for kind in ('message','action')},
-                    'uploads':inventory['uploads']});return
+                    'prompt_libraries':{kind:prompt_libraries(case,kind) for kind in ('message','action')}});return
             if url.path=='/api/log':
+                require_case(case)
                 result=sa_operation(case,{'action':'processing-log','args':{}}, 'api.processing-log')
                 self.send_json({'log':result['log']});return
-            if url.path=='/api/review-queue':
-                inventory=sa_operation(case, {'action':'case-inventory','args':{'list_cases':False}}, 'api.review-queue')
-                items=get_review_queue(case)
-                pending=sum(item['status'] in {'pending','resolved_pending_approval','rejected_pending_revision'} for item in items)
-                resolved=sum(item['status'] in {'approved','rejected'} for item in items)
-                self.send_json({'case':case,'items':items,'pending':pending,'resolved':resolved,
-                                'documents_mapped':len(inventory.get('documents', [])),
-                                'review_queue_config':CONFIG['review_queue']});return
             self.send_json({'error':'Not found'},404)
         except Exception as exc:
             self.send_json({'error':str(exc)},400)
@@ -719,7 +906,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path=='/api/upload/stage':
                 query=parse_qs(url.query,keep_blank_values=True)
                 case=query.get('case',[''])[0]
-                sa_operation(case, {'action':'case-inventory','args':{'list_cases':False}}, 'api.upload-stage.validate-case')
+                require_case(case)
                 if not 0<size<=CONFIG['server']['upload_limit_bytes']:
                     raise ValueError('Upload size is outside the allowed range.')
                 transfer_dir=Path(CONFIG['sa']['transfer_dir'])
@@ -741,7 +928,7 @@ class Handler(BaseHTTPRequestHandler):
                 query=parse_qs(url.query,keep_blank_values=True)
                 case=query.get('case',[''])[0];name=query.get('name',[''])[0]
                 description=query.get('description',[''])[0]
-                sa_operation(case, {'action':'case-inventory','args':{'list_cases':False}}, 'api.upload.validate-case')
+                require_case(case)
                 if not isinstance(description,str) or len(description)>CONFIG['onboarding']['document_description_limit_chars']:
                     raise ValueError('Document description exceeds the configured limit.')
                 if not 0<size<=CONFIG['server']['upload_limit_bytes']:
@@ -777,6 +964,7 @@ class Handler(BaseHTTPRequestHandler):
             body=json.loads(self.rfile.read(size))
             case=body.get('case','')
             if url.path=='/api/upload-batch':
+                require_case(case)
                 documents=body.get('documents')
                 if (not isinstance(documents,list) or
                     not 1<=len(documents)<=CONFIG['uploads']['batch_limit']):
@@ -816,9 +1004,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({'ok':True,'result':result});return
             if url.path=='/api/feed/turn/delete-preview':
                 if not debug_enabled(): self.send_json({'error':'Not found'},404);return
+                require_case(case)
                 self.send_json(preview_debug_turn_deletion(case,body.get('turn_numbers')));return
             if url.path=='/api/feed/turn/delete':
                 if not debug_enabled(): self.send_json({'error':'Not found'},404);return
+                require_case(case)
                 if body.get('confirmation') != CONFIG['debug']['delete_confirmation']:
                     raise ValueError('Enter the configured debug deletion phrase.')
                 lock=lock_for(case)
@@ -827,7 +1017,7 @@ class Handler(BaseHTTPRequestHandler):
                 finally: lock.release()
                 self.send_json({'ok':True,**result});return
             if url.path=='/api/prompts/save':
-                sa_operation(case,{'action':'case-inventory','args':{'list_cases':False}}, 'api.prompt.validate-case')
+                require_case(case)
                 kind=body.get('kind');content=body.get('content');name=body.get('name','')
                 if kind=='action':
                     try:request=json.loads(content)
@@ -837,17 +1027,20 @@ class Handler(BaseHTTPRequestHandler):
                 saved_id=save_prompt(kind,name,content)
                 self.send_json({'ok':True,'id':saved_id});return
             if url.path=='/api/cases':
+                if case_exists(case): raise ValueError('Case already exists.')
                 sa_operation(case,{'action':'create-case','args':{}}, 'api.case.create')
-                set_onboarding_stage(case, 'foundation')
-                append(case,CONFIG['chat']['system_speaker'],{'text':CASE_QUESTION,'kind':'case-question'})
+                try:
+                    register_case(case)
+                    set_onboarding_stage(case, 'foundation')
+                    append(case,CONFIG['chat']['system_speaker'],{'text':CASE_QUESTION,'kind':'case-question'})
+                except Exception:
+                    try: sa_operation(case,{'action':'delete-case','args':{}},'api.case.create.rollback')
+                    finally: clear_case_feed(case)
+                    raise
                 self.send_json({'ok':True},202);return
-            inventory=sa_operation(case,{'action':'case-inventory','args':{'list_cases':False}}, 'api.validate-case')
+            require_case(case)
             if url.path=='/api/present':
                 result=present_sa_message(case,body.get('message_id'))
-                self.send_json({'ok':True,**result});return
-            if url.path=='/api/review-queue/decision':
-                result=decide_review_item(case,body.get('queue_id'),body.get('decision'),
-                                          body.get('answer',''),body.get('note',''))
                 self.send_json({'ok':True,**result});return
             if url.path=='/api/cases/delete':
                 if body.get('confirm_name') != case:
@@ -873,7 +1066,6 @@ class Handler(BaseHTTPRequestHandler):
             if url.path not in ['/api/message','/api/action','/api/member-request']:raise ValueError('Unknown endpoint.')
             if onboarding_stage(case)=='foundation':
                 raise ValueError(CASE_QUESTION)
-            if status(case)['state'] in {'needs_processing','interrupted','error'} and not inventory['searchable_documents'] and onboarding_stage(case)!='foundation':raise ValueError('Process documents before starting the investigation.')
             if status(case)['state']=='needs_processing':raise ValueError('Process newly uploaded documents first.')
             if url.path=='/api/member-request':
                 message_id=body.get('message_id')
@@ -893,7 +1085,7 @@ class Handler(BaseHTTPRequestHandler):
                 def action():
                     append(case,CONFIG['chat']['human_speaker'],{'text':'Request to SA','request':request})
                     result=sa_reply(case,request)
-                    if result.get('status')=='ok' and sa_contracts()[request['action']].get('notify_members'):
+                    if sa_contracts()[request['action']].get('notify_members'):
                         model_reply(case,False)
                 background(case,action)
             self.send_json({'ok':True},202)
