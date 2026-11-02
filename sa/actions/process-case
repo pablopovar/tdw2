@@ -57,7 +57,8 @@ def main(case, args):
             warnings.extend(line for line in item.read_text(errors='replace').splitlines()
                             if any(word in line for word in CONFIG['sa']['processing_warning_markers']))
     return {'searchable_documents': len(files(case)), 'warnings': warnings[:CONFIG['sa']['processing_warning_limit']],
-            'warning_count': len(warnings), 'document_failures': document_failures,
+            'warning_count': len(warnings), 'warnings_truncated': len(warnings)>CONFIG['sa']['processing_warning_limit'],
+            'document_failures': document_failures,
             'log_available': True}
 
 if __name__ == '__main__': run_action(main)

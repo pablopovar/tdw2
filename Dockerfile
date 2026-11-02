@@ -5,7 +5,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-       bash ca-certificates coreutils findutils grep poppler-utils qpdf sed \
+       bash ca-certificates coreutils findutils grep jq poppler-utils qpdf sed \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

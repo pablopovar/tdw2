@@ -14,13 +14,11 @@ def main(case, args):
         raise ValueError('Case is outside SA local case storage.')
 
     with search_connection() as db:
-        run_ids = [row[0] for row in db.execute(
-            'SELECT run_id FROM search_runs WHERE case_name=?', (case,))]
         db.execute('DELETE FROM search_hits WHERE run_id IN (SELECT run_id FROM search_runs WHERE case_name=?)', (case,))
         db.execute('DELETE FROM search_files WHERE run_id IN (SELECT run_id FROM search_runs WHERE case_name=?)', (case,))
         db.execute('DELETE FROM search_runs WHERE case_name=?', (case,))
     shutil.rmtree(base)
-    return {'case_deleted': case, 'deleted_search_runs': len(run_ids)}
+    return {'case_deleted': case}
 
 
 if __name__ == '__main__':

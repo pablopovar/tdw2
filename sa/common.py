@@ -87,6 +87,10 @@ def unit_target(args, unit):
 def source_for_unit(case, unit, name):
     if unit == 'document': return source(case, name)
     if unit != 'page': raise ValueError("Set search_unit to 'document' or 'page'.")
+    if isinstance(name, str) and not re.fullmatch(r'[a-f0-9]{32}', name):
+        for item in pages(case):
+            if item.name == name:
+                return item
     return page_for_permalink(case, name)
 
 
@@ -110,6 +114,18 @@ def unit_ref(case, item, unit, mapping=None):
             'page_number':int(match.group(2))}
 
 
+def unit_source_ref(case, item, unit):
+    """Return a stable source name without creating or synchronizing link state."""
+    if unit == 'document':
+        return {'document': item.relative_to(corpus(case)).as_posix()}
+    if unit != 'page':
+        raise ValueError("Set search_unit to 'document' or 'page'.")
+    match = re.fullmatch(r'(.+)__page-(\d+)\.txt', item.name)
+    if not match:
+        raise ValueError('Page filename does not identify its source document and page number.')
+    return {'page': item.name, 'page_number': int(match.group(2))}
+
+
 def sync_page_permalinks(case, available=None):
     location = registry_path(case)
     location.parent.mkdir(parents=True,exist_ok=True)
@@ -124,7 +140,7 @@ def sync_page_permalinks(case, available=None):
 def page_for_permalink(case, page_id):
     if not isinstance(page_id,str) or not re.fullmatch(r'[a-f0-9]{32}',page_id): raise ValueError('Invalid page link.')
     location=registry_path(case)
-    if not location.exists(): sync_page_permalinks(case)
+    if not location.exists(): raise ValueError('Page link not found in this case.')
     with sqlite3.connect(location) as db:
         row=db.execute('SELECT source_key FROM pages WHERE page_id=?',(page_id,)).fetchone()
     if not row: raise ValueError('Page link not found in this case.')
@@ -139,7 +155,7 @@ def page_for_permalink(case, page_id):
 
 def unit_source_key(case,item,unit):
     if unit=='document': return item.relative_to(corpus(case)).as_posix()
-    return sync_page_permalinks(case).get(item.name)
+    return item.name
 
 
 def source(case, name):
@@ -182,7 +198,7 @@ def document_for_permalink(case, document_id):
     if not isinstance(document_id, str) or not re.fullmatch(r'[a-f0-9]{32}', document_id):
         raise ValueError('Invalid document link.')
     location = registry_path(case)
-    if not location.exists(): sync_permalinks(case)
+    if not location.exists(): raise ValueError('Document link not found in this case.')
     with sqlite3.connect(location) as db:
         row = db.execute('SELECT source_key FROM documents WHERE document_id=?', (document_id,)).fetchone()
     if not row: raise ValueError('Document link not found in this case.')
@@ -205,6 +221,8 @@ def action_contract():
 
 def validate_action_args(contract, args):
     if not isinstance(args, dict): raise ValueError('SA args must be an object.')
+    for name, value in contract['args'].get('defaults', {}).items():
+        args.setdefault(name, value)
     fields = {**contract['args'].get('optional', {}), **contract['args'].get('fields', {})}
     for name, field in fields.items():
         declared = field if isinstance(field, str) else field.get('type')
@@ -293,14 +311,11 @@ def snippet(case, item, lines, start, end, digest):
             'text': text, 'text_truncated': text != original}
 
 
-def unit_snippet(case,item,lines,start,end,content_digest,unit):
-    ref=unit_ref(case,item,unit)
-    if unit=='document':
-        cite=f"[{ref['document']}:L{start}-L{end}]"
-    else:
-        cite=f"[Page {ref['page_number']} (link {ref['page_id']}):L{start}-L{end}]"
+def unit_snippet(case,item,lines,start,end,unit):
+    ref=unit_source_ref(case,item,unit)
+    name=ref.get('document') or ref['page']
     original='\n'.join(lines[start-1:end]);text=original[:CONFIG['sa']['snippet_chars']]
-    return {**ref,'start':start,'end':end,'citation':cite,'sha256':content_digest,
+    return {**ref,'start':start,'end':end,'citation':f'[{name}:L{start}-L{end}]',
             'text':text,'text_truncated':text!=original}
 
 

@@ -7,6 +7,8 @@ from tdw_config import CONFIG
 
 def main(case, args):
     item = case_path(case) / CONFIG['paths']['case_debug'] / CONFIG['sa']['processing_log_name']
-    return {'log': item.read_text(errors='replace')[-CONFIG['sa']['processing_log_chars']:] if item.exists() else ''}
+    content = item.read_text(errors='replace') if item.exists() else ''
+    limit = CONFIG['sa']['processing_log_chars']
+    return {'log': content[-limit:], 'log_truncated': len(content) > limit}
 
 if __name__ == '__main__': run_action(main)

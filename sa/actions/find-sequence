@@ -3,35 +3,29 @@ import re
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from sa.common import bounded, digest, run_action, search_unit, source_for_unit, terms_arg, unit_items, unit_ref, unit_target
-from tdw_config import CONFIG
+from sa.common import bounded, run_action, search_unit, source_for_unit, terms_arg, unit_items, unit_source_ref, unit_target
 
 def main(case, args):
     unit=search_unit(args);terms = terms_arg(args); offset = bounded(args, 'offset')
     limit = bounded(args, 'limit')
     minimum = bounded(args, 'min_terms', high=len(terms))
-    records, per_term = [], {term: 0 for term in terms}
+    records = []
     target=unit_target(args,unit); available = [source_for_unit(case,unit,target)] if target else unit_items(case,unit)
     for item in available:
-        data = item.read_bytes(); lines = data.decode('utf-8', errors='replace').splitlines()
+        lines = item.read_text(encoding='utf-8', errors='replace').splitlines()
         content = '\n'.join(lines)
         positions = {term: [match.span() for match in re.finditer(re.escape(term), content, re.IGNORECASE)] for term in terms}
-        locations = {term: [{'line': n, 'text': line[:CONFIG['sa']['term_location_chars']]} for n, line in enumerate(lines, 1)
-                            if term.casefold() in line.casefold()][:CONFIG['sa']['term_locations_per_term']] for term in terms}
-        for term in terms:
-            if locations[term]: per_term[term] += 1
         ordered, cursor = [], 0
         for term in terms:
             span = next((span for span in positions[term] if span[0] >= cursor), None)
             if span:
                 ordered.append(term); cursor = span[1]
         if len(ordered) >= minimum:
-            records.append({**unit_ref(case,item,unit), 'sha256': digest(data),
-                            'matched_terms': ordered, 'term_locations': {t: locations[t] for t in ordered}})
+            records.append({**unit_source_ref(case,item,unit), 'matched_terms': ordered})
     label='documents' if unit=='document' else 'pages'
     return {'search_unit':unit,'matching': 'case-insensitive literal terms in supplied order; gaps allowed',
             'terms': terms, f'{label}_searched': len(available), f'{label}_found': len(records),
-            f'{unit}_counts_by_term': per_term, 'records': records[offset:offset+limit],
+            'records': records[offset:offset+limit],
             'complete': offset+limit >= len(records),
             'next_offset': offset+limit if offset+limit < len(records) else None}
 

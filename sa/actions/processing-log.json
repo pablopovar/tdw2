@@ -11,7 +11,8 @@
     "bounds": {}
   },
   "result": {
-    "log": "string"
+    "log": "string",
+    "log_truncated": "boolean"
   },
   "notify_members": false
 }

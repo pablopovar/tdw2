@@ -8,7 +8,7 @@ def main(case,args):
     offset=bounded(args,'offset');limit=bounded(args,'limit')
     items=pages(case)
     permalink_ids=sync_page_permalinks(case,items)
-    rows=[{**unit_ref(case,item,'page',permalink_ids),'bytes':item.stat().st_size} for item in items]
+    rows=[unit_ref(case,item,'page',permalink_ids) for item in items]
     return {'search_unit':'page','pages_available':len(items),'records':rows[offset:offset+limit],
             'complete':offset+limit>=len(rows),'next_offset':offset+limit if offset+limit<len(rows) else None}
 

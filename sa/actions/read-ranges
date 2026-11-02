@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from sa.common import action_contract, bounded, digest, run_action, search_unit, source_for_unit, unit_snippet, unit_target
+from sa.common import action_contract, bounded, run_action, search_unit, source_for_unit, unit_snippet, unit_target
 
 def main(case, args):
     unit=search_unit(args)
@@ -14,14 +14,14 @@ def main(case, args):
     for span in ranges:
         if not isinstance(span, dict): raise ValueError('Each range must be an object.')
         item = source_for_unit(case,unit,span.get('document') if unit=='document' else span.get('page_id'))
-        data = item.read_bytes(); lines = data.decode('utf-8', errors='replace').splitlines()
+        lines = item.read_text(encoding='utf-8', errors='replace').splitlines()
         start = bounded(span, 'start', high=max(1, len(lines)))
         end = bounded(span, 'end', low=start,
                       high=min(start+options['max_span_lines']-1, len(lines)))
         total += end-start+1
         if total > options['max_total_lines']:
             raise ValueError(f"Read at most {options['max_total_lines']} lines across all ranges.")
-        rows.append(unit_snippet(case,item,lines,start,end,digest(data),unit))
-    return {'search_unit':unit,'records': rows, 'ranges_returned': len(rows), 'total_requested_lines': total}
+        rows.append(unit_snippet(case,item,lines,start,end,unit))
+    return {'search_unit':unit,'records': rows}
 
 if __name__ == '__main__': run_action(main)

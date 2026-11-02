@@ -63,6 +63,6 @@ def main(case, args):
                            (run_id, name, 'not searched', 'Indexed processed text is missing or unavailable.'))
         db.execute('UPDATE search_runs SET files_searched=?,files_skipped=?,total_hits=?,files_with_hits=? WHERE run_id=?',
                    (searched, json.dumps(skipped, ensure_ascii=False), seq, found_units, run_id))
-    return batch(case, run_id, 0, limit,unit)
+    return batch(case, run_id, 0, limit,unit,include_summary=True,include_coverage=True)
 
 if __name__ == '__main__': run_action(main)

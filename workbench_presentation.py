@@ -66,7 +66,7 @@ def present_sa_result(result, contract=None):
     if fields is not None:
         if not isinstance(fields, list):
             raise ValueError("Action presentation fields must be a list.")
-        chunks = [title]
+        chunks = [title] if presentation.get("show_title", True) else []
         for field in fields:
             if not isinstance(field, dict):
                 raise ValueError("Each action presentation field needs a path.")
@@ -90,7 +90,7 @@ def present_sa_result(result, contract=None):
                 continue
             label = field.get("label") or _label(chosen_path.rsplit(".", 1)[-1], labels)
             display_format = field.get("format", "text")
-            if display_format not in {"text", "verbatim", "yes-no", "list"}:
+            if display_format not in {"text", "verbatim", "yes-no", "list", "seconds"}:
                 raise ValueError("Unsupported action presentation format.")
             if display_format == "verbatim":
                 chunks.extend(("", f"{label}:", str(value)))
@@ -104,6 +104,12 @@ def present_sa_result(result, contract=None):
                     chunks.extend(f"- {item}" if isinstance(item, str)
                                   else f"- {json.dumps(item, ensure_ascii=False)}"
                                   for item in value)
+            elif display_format == "seconds":
+                try:
+                    rendered = f"{float(value):.3f} seconds"
+                except (TypeError, ValueError):
+                    raise ValueError("Seconds presentation fields must be numeric.")
+                chunks.append(f"{label}: {rendered}")
             else:
                 rendered = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
                 chunks.append(f"{label}: {rendered}")

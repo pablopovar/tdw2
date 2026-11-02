@@ -49,7 +49,11 @@
   "result": {
     "records": "array",
     "search_unit": "string",
-    "total_sources": "integer"
+    "total_sources": "integer",
+    "offset": "integer",
+    "limit": "integer",
+    "complete": "boolean",
+    "next_offset": "integer|null"
   },
   "notify_members": false,
   "presentation": {
@@ -91,7 +95,7 @@
       "run_id": "Search run",
       "search_unit": "Search unit",
       "document": "Document",
-      "page": "Page in document",
+      "page": "Page source file",
       "page_number": "Page number",
       "document_id": "Document link ID",
       "page_id": "Page link ID",

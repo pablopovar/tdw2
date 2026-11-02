@@ -17,8 +17,6 @@
   },
   "result": {
     "uploaded_documents": "integer",
-    "documents": "array",
-    "total_bytes": "integer",
     "processed": "boolean"
   },
   "notify_members": false

@@ -286,7 +286,7 @@ def history(case):
 
 
 def feed_view(events):
-    """Add deterministic human rendering without changing stored SA results."""
+    """Add deterministic human rendering without changing stored turns/results."""
     specs = sa_contracts()
     rendered = []
     for event in events:
@@ -294,6 +294,26 @@ def feed_view(events):
         if item['speaker'] == CONFIG['chat']['sa_speaker']:
             body = item['body']
             item['display_text'] = present_sa_result(body, specs.get(body.get('action')))
+        elif isinstance(item.get('body'), dict) and isinstance(item['body'].get('request'), dict):
+            body = item['body']
+            request = item['body']['request']
+            action = request.get('action')
+            args = request.get('args', {})
+            if isinstance(action, str) and isinstance(args, dict):
+                description = specs.get(action, {}).get('description', action)
+                lines = [body.get('text', '').strip(), f"Search Authority request: {description}"]
+                for name, value in args.items():
+                    if name in {'offset', 'limit', 'run_id'}:
+                        continue
+                    label = name.replace('_', ' ').capitalize()
+                    if isinstance(value, list):
+                        shown = '; '.join(str(part) for part in value)
+                    elif isinstance(value, bool):
+                        shown = 'yes' if value else 'no'
+                    else:
+                        shown = str(value)
+                    lines.append(f"{label}: {shown}")
+                item['display_text'] = '\n'.join(line for line in lines if line)
         rendered.append(item)
     return rendered
 

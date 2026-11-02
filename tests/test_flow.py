@@ -57,13 +57,72 @@ class ProtocolTests(unittest.TestCase):
             ('find-sequence',{'search_unit':'document','terms':['fall','hip'],'offset':0,'limit':10,'min_terms':2}),
             ('find-lines',{'search_unit':'page','terms':['fall','hip'],'whole_word':True,'offset':0,'limit':10,'before':0,'after':0}),
             ('find-near',{'search_unit':'page','terms':['full','hip','patient'],'whole_word':True,'max_word_distance':10,'offset':0,'limit':10,'before':0,'after':0}),
-            ('count-occurrences',{'search_unit':'document','text':'fall','offset':0,'limit':10}),
+            ('count-occurrences',{'text':'fall'}),
             ('word-context',{'search_unit':'page','text':'fall','offset':0,'limit':10,'before':0,'after':0}),
             ('read-range',{'search_unit':'page','page_id':page_id,'start':1,'end':1}),
             ('read-ranges',{'search_unit':'page','ranges':[{'page_id':page_id,'start':1,'end':1},{'page_id':self.direct('list-pages',{'offset':1,'limit':10})['records'][0]['page_id'],'start':1,'end':1}]}),
             ('processing-log',{})]
         for action,args in requests:
             with self.subTest(action=action):self.assertEqual(self.direct(action,args),self.tdw(action,args))
+
+    def test_count_occurrences_is_read_only_and_returns_only_page_totals(self):
+        registry=self.work/'cases'/self.case/'07_documents'/'permalinks.sqlite'
+        self.assertFalse(registry.exists())
+        result=self.direct('count-occurrences',{'text':'fall'})
+        self.assertEqual(result['pages_searched'],3)
+        self.assertEqual(result['pages_with_matches'],2)
+        self.assertEqual(result['total_occurrences'],4)
+        self.assertEqual(set(result),{'version','status','case','action','request','term',
+                                      'pages_searched','pages_with_matches','total_occurrences','elapsed_seconds'})
+        self.assertFalse(registry.exists())
+
+    def test_count_occurrences_is_always_four_line_summary_without_offset(self):
+        result=self.direct('count-occurrences',{'text':'fall'})
+        self.assertEqual(result['pages_searched'],3)
+        self.assertEqual(result['pages_with_matches'],2)
+        self.assertEqual(result['total_occurrences'],4)
+        self.assertGreaterEqual(float(result['elapsed_seconds']),0)
+
+        from workbench_presentation import present_sa_result
+        contract=json.loads((ROOT/'sa/actions/count-occurrences.json').read_text())
+        rendered=present_sa_result(result,contract)
+        self.assertRegex(rendered,r'^Pages searched: 3\nPages with matches: 2\nTotal occurrences: 4\nElapsed: [0-9.]+ seconds$')
+        self.assertNotIn('offset',rendered)
+
+    def test_read_ranges_return_only_requested_cited_text_without_link_sync(self):
+        registry=self.work/'cases'/self.case/'07_documents'/'permalinks.sqlite'
+        pages=self.direct('list-pages',{'offset':0,'limit':10})
+        # A read follows an existing explicit link but must not rewrite its map.
+        before=registry.read_bytes()
+        result=self.tdw('read-range',{'search_unit':'page','page_id':pages['records'][0]['page_id'],'start':1,'end':1})
+        self.assertIn('text',result['record'])
+        self.assertIn('citation',result['record'])
+        self.assertNotIn('sha256',result['record'])
+        self.assertEqual(registry.read_bytes(),before)
+
+    def test_processing_log_marks_when_the_returned_tail_is_truncated(self):
+        config=json.loads(self.config_path.read_text())
+        path=self.work/'cases'/self.case/config['paths']['case_debug']/config['sa']['processing_log_name']
+        path.parent.mkdir(parents=True,exist_ok=True)
+        limit=config['sa']['processing_log_chars']
+        path.write_text('x'*(limit+7))
+        result=self.direct('processing-log',{})
+        self.assertEqual(len(result['log']),limit)
+        self.assertTrue(result['log_truncated'])
+        path.write_text('short log')
+        self.assertFalse(self.direct('processing-log',{})['log_truncated'])
+
+    def test_processing_result_does_not_hide_failure_or_warning_details(self):
+        from workbench_presentation import present_sa_result
+        contract=json.loads((ROOT/'sa/actions/process-case.json').read_text())
+        result={'version':1,'status':'ok','action':'process-case','case':'Demo',
+                'searchable_documents':4,'warning_count':2,'warnings':['warning one'],
+                'warnings_truncated':True,'document_failures':['document a failed'],
+                'log_available':True}
+        rendered=present_sa_result(result,contract)
+        self.assertIn('warning one',rendered)
+        self.assertIn('Warning list truncated: Yes',rendered)
+        self.assertIn('document a failed',rendered)
 
     def test_explicit_list_documents_is_surfaced_as_an_sa_feed_turn(self):
         code='''
@@ -77,6 +136,21 @@ print('explicit document listing is surfaced')
 '''
         p=subprocess.run(['python3','-B','-c',code],cwd=ROOT,env=self.env,text=True,capture_output=True)
         self.assertEqual(p.returncode,0,p.stderr);self.assertIn('surfaced',p.stdout)
+
+    def test_feed_displays_the_action_and_arguments_requested_from_sa(self):
+        code='''
+import server
+message_id=server.append('Demo','User',{
+ 'text':'Request to SA',
+ 'request':{'action':'count-occurrences','args':{'text':'run'}}})
+turn=next(item for item in server.feed_view(server.history('Demo')) if item['id']==message_id)
+assert turn['display_text']=='Search Authority request: count-occurrences\\nArguments:\\n{\\n  "text": "run"\\n}'
+print(turn['display_text'])
+'''
+        p=subprocess.run(['python3','-B','-c',code],cwd=ROOT,env=self.env,text=True,capture_output=True)
+        self.assertEqual(p.returncode,0,p.stderr)
+        self.assertIn('Search Authority request: count-occurrences',p.stdout)
+        self.assertIn('"text": "run"',p.stdout)
 
     def test_document_and_page_listing_build_permalink_maps_once(self):
         code='''
@@ -100,6 +174,7 @@ for name,scan,map_fn,key,expected in (
   result=module.main('Demo',{'offset':0,'limit':100})
  assert result[key]==expected and len(result['records'])==expected
  assert scan_call.call_count==1 and map_call.call_count==1,(name,scan_call.call_count,map_call.call_count)
+ assert all('bytes' not in row for row in result['records'])
 print('list actions scan their own unit once')
 '''
         p=subprocess.run(['python3','-B','-c',code],cwd=ROOT,env=self.env,text=True,capture_output=True)
@@ -255,11 +330,59 @@ print('presentation revisions append')
 
     def test_document_and_page_results_are_distinct(self):
         args={'text':'fall','offset':0,'limit':10,'before':0,'after':0}
+        registry=self.work/'cases'/self.case/'07_documents'/'permalinks.sqlite'
         doc=self.tdw('find',dict(args,search_unit='document'));page=self.tdw('find',dict(args,search_unit='page'))
         self.assertEqual(doc['documents_searched'],2);self.assertEqual(page['pages_searched'],3)
         self.assertNotIn('page_number',doc['records'][0]);self.assertIn('page_number',page['records'][0])
-        self.assertNotIn('document',page['records'][0]);self.assertIn('page_id',page['records'][0])
-        self.assertIn('/pages/',page['records'][0]['permalink'])
+        self.assertNotIn('document',page['records'][0]);self.assertIn('page',page['records'][0])
+        self.assertIn('citation',page['records'][0])
+        self.assertNotIn('sha256',doc['records'][0])
+        self.assertNotIn('document_counts',doc);self.assertNotIn('page_counts',page)
+        self.assertFalse(registry.exists())
+
+    def test_find_any_returns_only_matching_sources_without_link_sync(self):
+        registry=self.work/'cases'/self.case/'07_documents'/'permalinks.sqlite'
+        result=self.tdw('find-any',{'search_unit':'document','terms':['fall','hip'],'offset':0,'limit':10})
+        self.assertEqual(result['documents_found'],2)
+        self.assertEqual({row['document'] for row in result['records']},{'record.txt','other.txt'})
+        self.assertTrue(all(set(row)=={'document','matched_terms'} for row in result['records']))
+        self.assertNotIn('document_counts_by_term',result)
+        self.assertNotIn('term_locations',json.dumps(result))
+        self.assertFalse(registry.exists())
+
+    def test_find_all_returns_only_sources_containing_every_term(self):
+        registry=self.work/'cases'/self.case/'07_documents'/'permalinks.sqlite'
+        result=self.tdw('find-all',{'search_unit':'document','terms':['fall','hip'],'offset':0,'limit':10})
+        self.assertEqual(result['documents_found'],2)
+        self.assertEqual({row['document'] for row in result['records']},{'record.txt','other.txt'})
+        self.assertTrue(all(set(row)=={'document','matched_terms'} for row in result['records']))
+        self.assertNotIn('term_locations',json.dumps(result))
+        self.assertFalse(registry.exists())
+
+    def test_find_sequence_returns_only_sources_and_ordered_terms(self):
+        registry=self.work/'cases'/self.case/'07_documents'/'permalinks.sqlite'
+        result=self.tdw('find-sequence',{'search_unit':'document','terms':['patient','fall'],
+                                         'min_terms':2,'offset':0,'limit':10})
+        self.assertEqual(result['documents_found'],1)
+        self.assertEqual(result['records'],[{'document':'record.txt','matched_terms':['patient','fall']}])
+        self.assertFalse(registry.exists())
+
+    def test_find_lines_returns_cited_matching_lines_without_file_count_table(self):
+        registry=self.work/'cases'/self.case/'07_documents'/'permalinks.sqlite'
+        result=self.tdw('find-lines',{'search_unit':'page','terms':['fall','hip'],
+                                      'whole_word':True,'offset':0,'limit':10,'before':0,'after':0})
+        self.assertEqual(result['total_matching_lines'],4)
+        self.assertTrue(all('citation' in row and 'text' in row for row in result['records']))
+        self.assertNotIn('page_counts',result)
+        self.assertFalse(registry.exists())
+
+    def test_word_context_returns_requested_passages_without_link_sync_or_extra_counts(self):
+        registry=self.work/'cases'/self.case/'07_documents'/'permalinks.sqlite'
+        result=self.tdw('word-context',{'search_unit':'page','text':'fall','offset':0,'limit':10,'before':0,'after':0})
+        self.assertEqual(result['total_occurrences'],4)
+        self.assertTrue(all('citation' in row and 'text' in row for row in result['records']))
+        self.assertNotIn('page_counts',result)
+        self.assertFalse(registry.exists())
 
     def test_word_proximity_requires_unit_and_distance(self):
         args={'search_unit':'page','terms':['full','hip','patient'],
@@ -267,10 +390,14 @@ print('presentation revisions append')
         result=self.tdw('find-near',args)
         self.assertEqual(result['total_proximity_windows'],1);self.assertEqual(result['records'][0]['page_number'],1)
         self.assertNotIn('Hippo',json.dumps(result['records']))
+        self.assertNotIn('page_id',result['records'][0]);self.assertIn('citation',result['records'][0])
+        self.assertNotIn('page_counts',result)
+        self.assertFalse((self.work/'cases'/self.case/'07_documents'/'permalinks.sqlite').exists())
         args.pop('search_unit');proc,error=self.call('find-near',args)
         self.assertNotEqual(proc.returncode,0);self.assertEqual(error['status'],'error')
 
     def test_search_batch_and_coverage_retain_saved_unit(self):
+        registry=self.work/'cases'/self.case/'07_documents'/'permalinks.sqlite'
         args={'search_unit':'page','terms':['fall'],'whole_word':True,'before':0,'after':0,'limit':1}
         run=self.direct('start-search',args);run_id=run['run_id'];via=self.tdw('start-search',args)
         for result in (run,via):
@@ -280,7 +407,13 @@ print('presentation revisions append')
         self.assertEqual(run['pages_searched'],3);follow={'run_id':run_id,'search_unit':'page','offset':0,'limit':1}
         batch=self.tdw('search-batch',follow);coverage=self.tdw('search-coverage',follow)
         self.assertEqual(batch['search_unit'],'page');self.assertIn('page_number',batch['records'][0])
-        self.assertEqual(coverage['pages_searched'],3);self.assertTrue(coverage['records'])
+        self.assertNotIn('page_id',batch['records'][0]);self.assertIn('citation',batch['records'][0])
+        self.assertNotIn('source_coverage',batch)
+        self.assertEqual(set(batch),{'version','status','case','action','request','run_id','search_unit',
+                                     'offset','limit','records','complete','next_offset'})
+        self.assertFalse(registry.exists())
+        self.assertEqual(coverage['total_sources'],3);self.assertTrue(coverage['records'])
+        self.assertIn('page',coverage['records'][0]);self.assertNotIn('page_id',coverage['records'][0])
         wrong=dict(follow,search_unit='document');proc,error=self.call('search-batch',wrong)
         self.assertNotEqual(proc.returncode,0);self.assertEqual(error['status'],'error')
 
@@ -384,7 +517,8 @@ process_view=server.present_sa_message(case,process_source)
 process_text=next(item['body']['text'] for item in server.history(case) if item['id']==process_view['message_id'])
 assert process_text.startswith('Processing complete\\n')
 assert 'Searchable documents: 13' in process_text and 'Warnings found: 0' in process_text
-assert 'Processing log available: Yes' in process_text and 'Warnings:' not in process_text
+assert 'Processing log available: Yes' in process_text
+assert 'Warnings: None' in process_text
 assert 'Request:' not in process_text and 'Protocol version' not in process_text
 feed_item=server.feed_view([item for item in server.history(case) if item['id']==source_a])[0]
 assert feed_item['display_text'].startswith('Source passage\\n')
@@ -741,7 +875,7 @@ for transfer_id,name,text in [('a'*32,'batch-one.txt','one'),('b'*32,'batch-two.
 before=len(server.history(case))
 result=server.sa_reply(case,{'action':'upload-documents','args':{'documents':items}})
 assert result['status']=='ok' and result['uploaded_documents']==2
-assert result['total_bytes']==6 and [row['document'] for row in result['documents']]==['batch-one.txt','batch-two.txt']
+assert result['processed'] is False
 after=server.history(case);assert len(after)==before+1
 assert after[-1]['speaker']=='SA' and after[-1]['body']['action']=='upload-documents'
 assert (server.config_path('cases')/case/server.CONFIG['paths']['case_uploads']/'batch-one.txt').read_text()=='one'

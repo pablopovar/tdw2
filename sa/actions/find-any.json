@@ -20,17 +20,18 @@
     },
     "optional": {
       "offset": {
-        "type": "integer",
-        "required": true
+        "type": "integer"
       },
       "limit": {
-        "type": "integer",
-        "required": true
+        "type": "integer"
       },
       "document": "string",
       "page_id": "string"
     },
-    "defaults": {},
+    "defaults": {
+      "offset": 0,
+      "limit": 50
+    },
     "example": {
       "search_unit": "page",
       "terms": [
@@ -105,7 +106,7 @@
       "run_id": "Search run",
       "search_unit": "Search unit",
       "document": "Document",
-      "page": "Page in document",
+      "page": "Page source file",
       "page_number": "Page number",
       "document_id": "Document link ID",
       "page_id": "Page link ID",

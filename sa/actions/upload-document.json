@@ -21,7 +21,7 @@
   },
   "result": {
     "uploaded": "string",
-    "bytes": "integer"
+    "processed": "boolean"
   },
   "notify_members": false
 }

@@ -50,9 +50,7 @@ def main(case, args):
         raise
     finally:
         for _, transfer, _, _ in prepared: transfer.unlink(missing_ok=True)
-    records = [{'document': name, 'bytes': size} for name, _, _, size in prepared]
-    return {'uploaded_documents': len(records), 'documents': records,
-            'total_bytes': sum(record['bytes'] for record in records), 'processed': False}
+    return {'uploaded_documents': len(prepared), 'processed': False}
 
 
 if __name__ == '__main__': run_action(main)

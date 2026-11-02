@@ -75,7 +75,8 @@
   "result": {
     "total_occurrences": "integer",
     "records": "array",
-    "search_unit": "string"
+    "search_unit": "string",
+    "documents_searched|pages_searched": "integer"
   },
   "notify_members": true,
   "presentation": {
@@ -117,7 +118,7 @@
       "run_id": "Search run",
       "search_unit": "Search unit",
       "document": "Document",
-      "page": "Page in document",
+      "page": "Page source file",
       "page_number": "Page number",
       "document_id": "Document link ID",
       "page_id": "Page link ID",

@@ -13,6 +13,6 @@ def main(case, args):
     proc = subprocess.run(['bash', str(ROOT/'scripts/new-case.sh'), case],
                           cwd=ROOT, env=env, capture_output=True, text=True)
     if proc.returncode: raise ValueError(proc.stderr.strip() or proc.stdout.strip() or 'Case creation failed.')
-    return {'case_created': case, 'path': str(CASES/case)}
+    return {'case_created': case}
 
 if __name__ == '__main__': run_action(main)

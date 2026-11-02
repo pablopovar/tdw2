@@ -1,20 +1,49 @@
-#!/usr/bin/env python3
-import re,sys
-from pathlib import Path
-sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
-from sa.common import bounded,literal_text_arg,run_action,search_unit,source_for_unit,unit_items,unit_ref,unit_target
+#!/usr/bin/env bash
+set -euo pipefail
 
-def main(case,args):
-    unit=search_unit(args);needle=literal_text_arg(args);pattern=re.compile(re.escape(needle),re.IGNORECASE)
-    target=unit_target(args,unit);items=[source_for_unit(case,unit,target)] if target else unit_items(case,unit);records=[]
-    for item in items:
-        count=sum(len(pattern.findall(line)) for line in item.read_text(encoding='utf-8',errors='replace').splitlines())
-        if count: records.append({**unit_ref(case,item,unit),'occurrences':count})
-    label='documents' if unit=='document' else 'pages'
-    records.sort(key=lambda row:(-row['occurrences'],row[unit].casefold()))
-    offset=bounded(args,'offset');limit=bounded(args,'limit')
-    return {'search_unit':unit,'term':needle,'matching':'Case-insensitive literal substring; each occurrence counted once.',
-            f'{label}_searched':len(items),f'{label}_with_matches':len(records),'records':records[offset:offset+limit],
-            'complete':offset+limit>=len(records),'next_offset':offset+limit if offset+limit<len(records) else None}
+request=$(cat)
+fail() {
+  jq -cn --arg error "$1" '{version:1,status:"error",action:"count-occurrences",error:$error}'
+  exit 1
+}
 
-if __name__=='__main__':run_action(main)
+case_name=$(jq -er '.case | strings' <<<"$request") || fail 'Invalid case.'
+[[ $case_name =~ ^[A-Za-z0-9_-]{1,100}$ ]] || fail 'Invalid case.'
+term=$(jq -er '.args.text | strings' <<<"$request") || fail 'Set text to a nonempty literal term.'
+[[ -n $term ]] || fail 'Set text to a nonempty literal term.'
+
+config=${TDW_CONFIG:-config/tdw.conf.json}
+cases_path=$(jq -er '.paths.cases' "$config") || fail 'Cannot read the configured case path.'
+if [[ $cases_path != /* ]]; then cases_path="$PWD/$cases_path"; fi
+relative_dir=$(jq -er '.paths.case_extracted' "$config") || fail 'Cannot read the configured page path.'
+unit_dir="$cases_path/$case_name/$relative_dir"
+[[ -d $unit_dir && ! -L $unit_dir ]] || fail 'Search source directory is unavailable.'
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+started_ns=$(date +%s%N)
+searched=$(find "$unit_dir" -maxdepth 1 -type f -name '*.txt' ! -name README.txt -printf '.' | wc -c)
+
+# Count each literal match, then reduce the stream to only the number of pages
+# with matches and the corpus total. File names never enter the result.
+set +e
+(cd "$unit_dir" && grep -r --include='*.txt' --exclude=README.txt -F -i -o -- "$term" .) |
+  awk -F: '{ pages[$1]=1; total++ } END { for (page in pages) matching++; print matching+0, total+0 }' > "$tmp/totals"
+statuses=("${PIPESTATUS[@]}")
+set -e
+if (( statuses[0] > 1 || statuses[1] != 0 )); then fail 'Search failed.'; fi
+
+read -r matching total < "$tmp/totals"
+finished_ns=$(date +%s%N)
+elapsed_millis=$(( (finished_ns - started_ns + 500000) / 1000000 ))
+elapsed_seconds=$(printf '%d.%03d' "$((elapsed_millis / 1000))" "$((elapsed_millis % 1000))")
+args=$(jq -c '.args' <<<"$request")
+jq -cn \
+  --arg case "$case_name" --arg term "$term" \
+  --argjson searched "$searched" --argjson matching "$matching" \
+  --arg elapsed_seconds "$elapsed_seconds" \
+  --argjson total "$total" --argjson args "$args" \
+  '{version:1,status:"ok",case:$case,action:"count-occurrences",
+    request:{action:"count-occurrences",args:$args},term:$term,
+    pages_searched:$searched,pages_with_matches:$matching,
+    total_occurrences:$total,elapsed_seconds:$elapsed_seconds}'

@@ -2,87 +2,41 @@
   "version": 1,
   "name": "count-occurrences",
   "visibility": "chat",
-  "description": "Count literal occurrences in each explicitly selected document or page.",
+  "description": "Count case-insensitive literal occurrences across extracted pages and return only corpus totals and elapsed time.",
   "args": {
     "fields": {
-      "search_unit": {
-        "type": "string",
-        "required": true
-      },
       "text": {
         "type": "string",
         "required": true
       }
     },
-    "optional": {
-      "document": "string",
-      "page_id": "string",
-      "offset": {
-        "type": "integer",
-        "required": true
-      },
-      "limit": {
-        "type": "integer",
-        "required": true
-      }
-    },
+    "optional": {},
     "defaults": {},
     "example": {
-      "search_unit": "page",
-      "text": "fall",
-      "offset": 0,
-      "limit": 100
+      "text": "fall"
     },
-    "text_max_chars": 500,
-    "unit_field": "search_unit",
-    "unit_target_fields": {
-      "document": "document",
-      "page": "page_id"
-    },
-    "bounds": {
-      "offset": {
-        "min": 0,
-        "max": 10000000
-      },
-      "limit": {
-        "min": 1,
-        "max": 100
-      }
-    }
+    "text_max_chars": 500
   },
   "result": {
-    "search_unit": "string",
-    "documents_searched|pages_searched": "integer",
-    "records": "array",
-    "complete": "boolean",
-    "next_offset": "integer|null"
+    "pages_searched": "integer",
+    "pages_with_matches": "integer",
+    "total_occurrences": "integer",
+    "elapsed_seconds": "string"
   },
   "presentation": {
-    "title": "Count literal occurrences in each explicitly selected document or page.",
+    "title": "Count literal occurrences across extracted pages.",
+    "show_title": false,
+    "fields": [
+      {"path": "pages_searched", "label": "Pages searched"},
+      {"path": "pages_with_matches", "label": "Pages with matches"},
+      {"path": "total_occurrences", "label": "Total occurrences"},
+      {"path": "elapsed_seconds", "label": "Elapsed", "format": "seconds"}
+    ],
     "labels": {
-      "records": "Matching documents or pages",
-      "document": "Document",
-      "page": "Page in document",
-      "page_number": "Page number",
-      "permalink": "Open source",
-      "occurrences": "Occurrences",
-      "search_unit": "Search unit",
-      "documents_searched": "Documents searched",
+      "total_occurrences": "Total occurrences",
       "pages_searched": "Pages searched",
-      "complete": "Complete",
-      "next_offset": "Next result offset",
-      "offset": "Offset",
-      "limit": "Limit",
-      "document_id": "Document link ID",
-      "page_id": "Page link ID",
-      "documents_with_matches": "Documents with matches",
       "pages_with_matches": "Pages with matches",
-      "documents_found": "Documents found",
-      "pages_found": "Pages found",
-      "document_counts": "Document counts",
-      "page_counts": "Page counts",
-      "source_coverage": "Source coverage",
-      "sources_not_searched": "Documents or pages not searched"
+      "elapsed_seconds": "Elapsed"
     }
   }
 }

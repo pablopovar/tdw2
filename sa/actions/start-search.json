@@ -80,7 +80,15 @@
     "run_id": "string",
     "records": "array",
     "search_unit": "string",
-    "source_coverage": "array"
+    "offset": "integer",
+    "limit": "integer",
+    "complete": "boolean",
+    "next_offset": "integer|null",
+    "total_matching_lines": "integer",
+    "documents_searched|pages_searched": "integer",
+    "documents_with_matches|pages_with_matches": "integer",
+    "source_coverage": "array",
+    "source_coverage_truncated": "boolean"
   },
   "notify_members": false,
   "presentation": {
@@ -122,7 +130,7 @@
       "run_id": "Search run",
       "search_unit": "Search unit",
       "document": "Document",
-      "page": "Page in document",
+      "page": "Page source file",
       "page_number": "Page number",
       "document_id": "Document link ID",
       "page_id": "Page link ID",

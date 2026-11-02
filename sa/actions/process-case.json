@@ -13,7 +13,10 @@
   "result": {
     "warnings": "array",
     "searchable_documents": "integer",
-    "document_failures": "array"
+    "document_failures": "array",
+    "warning_count": "integer",
+    "warnings_truncated": "boolean",
+    "log_available": "boolean"
   },
   "notify_members": false,
   "presentation": {
@@ -29,6 +32,21 @@
       {
         "path": "warning_count",
         "label": "Warnings found"
+      },
+      {
+        "path": "warnings",
+        "label": "Warnings",
+        "format": "list"
+      },
+      {
+        "path": "warnings_truncated",
+        "label": "Warning list truncated",
+        "format": "yes-no"
+      },
+      {
+        "path": "document_failures",
+        "label": "Document failures",
+        "format": "list"
       },
       {
         "path": "log_available",

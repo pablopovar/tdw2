@@ -105,7 +105,7 @@
       "run_id": "Search run",
       "search_unit": "Search unit",
       "document": "Document",
-      "page": "Page in document",
+      "page": "Page source file",
       "page_number": "Page number",
       "document_id": "Document link ID",
       "page_id": "Page link ID",

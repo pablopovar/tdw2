@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "word-context",
-  "visibility": "chat",
+  "visibility": "internal",
   "description": "Find literal occurrences in the explicitly selected documents or pages with requested surrounding lines.",
   "args": {
     "fields": {
@@ -117,7 +117,7 @@
       "run_id": "Search run",
       "search_unit": "Search unit",
       "document": "Document",
-      "page": "Page in document",
+      "page": "Page source file",
       "page_number": "Page number",
       "document_id": "Document link ID",
       "page_id": "Page link ID",

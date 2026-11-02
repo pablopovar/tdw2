@@ -34,6 +34,6 @@ def main(case, args):
         raise
     finally:
         transfer.unlink(missing_ok=True)
-    return {'uploaded': name, 'bytes': size, 'processed': False}
+    return {'uploaded': name, 'processed': False}
 
 if __name__ == '__main__': run_action(main)

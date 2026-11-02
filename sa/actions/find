@@ -3,7 +3,7 @@ import re
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from sa.common import bounded, corpus, digest, files, literal_text_arg, run_action, source, search_unit, source_for_unit, unit_items, unit_ref, unit_source_key, unit_snippet, unit_target
+from sa.common import bounded, literal_text_arg, run_action, source_for_unit, search_unit, unit_items, unit_source_ref, unit_target
 from tdw_config import CONFIG
 
 def main(case, args):
@@ -13,23 +13,26 @@ def main(case, args):
     before, after = bounded(args, 'before'), bounded(args, 'after')
     target=unit_target(args,unit); selected = [source_for_unit(case, unit, target)] if target else unit_items(case, unit)
     pattern = re.compile(re.escape(text), re.IGNORECASE)
-    total, records, counts = 0, [], []
+    total, records = 0, []
     for item in selected:
-        data = item.read_bytes(); lines = data.decode('utf-8', errors='replace').splitlines()
-        sha = digest(data); count = 0
+        lines = item.read_text(encoding='utf-8', errors='replace').splitlines()
         for number, line in enumerate(lines, 1):
             for match in pattern.finditer(line):
                 if offset <= total < offset+limit:
-                    row = unit_snippet(case, item, lines, max(1, number-before), min(len(lines), number+after), sha, unit)
-                    row.update({'match_line': number, 'match_column': match.start()+1})
+                    start, end = max(1, number-before), min(len(lines), number+after)
+                    original = '\n'.join(lines[start-1:end])
+                    passage = original[:CONFIG['sa']['snippet_chars']]
+                    reference = unit_source_ref(case, item, unit)
+                    name = reference.get('document') or reference['page']
+                    reference['citation'] = f'[{name}:L{start}-L{end}]'
+                    row = {**reference, 'start': start, 'end': end, 'text': passage,
+                           'match_line': number, 'match_column': match.start()+1,
+                           'text_truncated': passage != original}
                     records.append(row)
-                total += 1; count += 1
-        if count:
-            counts.append({**unit_ref(case,item,unit), 'occurrences': count})
+                total += 1
     label = 'documents' if unit == 'document' else 'pages'
     return {'search_unit':unit,'matching': 'case-insensitive literal substring; each occurrence counted once',
             f'{label}_searched': len(selected), 'total_occurrences': total,
-            f'{unit}_counts': counts[:CONFIG['sa']['file_count_preview']], f'{unit}_counts_truncated': len(counts)>CONFIG['sa']['file_count_preview'],
             'records': records, 'complete': offset+limit >= total,
             'next_offset': offset+limit if offset+limit < total else None}
 

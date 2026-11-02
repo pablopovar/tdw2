@@ -11,8 +11,7 @@
     "bounds": {}
   },
   "result": {
-    "case_deleted": "string",
-    "deleted_search_runs": "integer"
+    "case_deleted": "string"
   },
   "notify_members": false
 }
