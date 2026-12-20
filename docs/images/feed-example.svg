@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 440" role="img" aria-labelledby="title desc">
+  <title id="title">Illustrative TDW conversation</title>
+  <desc id="desc">A human asks a question, Search Authority returns an exact source excerpt, and a specialist proposes a follow-up separately.</desc>
+  <rect width="1100" height="440" rx="18" fill="#e5e5d4"/>
+  <rect width="1100" height="58" rx="18" fill="#111111"/>
+  <rect y="40" width="1100" height="18" fill="#111111"/>
+  <text x="28" y="38" fill="#fff" font-family="Arial,sans-serif" font-size="23" font-weight="bold">The Determined Workbench</text>
+  <text x="900" y="37" fill="#f4bd42" font-family="Arial,sans-serif" font-size="16">Shared conversation</text>
+  <rect x="30" y="82" width="1040" height="74" rx="10" fill="#fff" stroke="#b73446" stroke-width="4"/>
+  <text x="50" y="110" fill="#222" font-family="Arial,sans-serif" font-size="18" font-weight="bold">Human</text>
+  <text x="50" y="137" fill="#222" font-family="Arial,sans-serif" font-size="18">When was the bridge inspection recorded?</text>
+  <rect x="30" y="173" width="1040" height="130" rx="10" fill="#fff" stroke="#e8a31b" stroke-width="4"/>
+  <text x="50" y="202" fill="#222" font-family="Arial,sans-serif" font-size="18" font-weight="bold">Search Authority · verbatim result</text>
+  <rect x="50" y="215" width="1000" height="66" rx="6" fill="#f1f0e7"/>
+  <text x="65" y="243" fill="#222" font-family="monospace" font-size="17">Inspection log · lines 42–43</text>
+  <text x="65" y="267" fill="#222" font-family="monospace" font-size="17">“Bridge inspection completed on 14 June.”</text>
+  <rect x="30" y="320" width="1040" height="94" rx="10" fill="#fff" stroke="#4c5662" stroke-width="4"/>
+  <text x="50" y="349" fill="#222" font-family="Arial,sans-serif" font-size="18" font-weight="bold">Detective · interpretation and next request</text>
+  <text x="50" y="377" fill="#222" font-family="Arial,sans-serif" font-size="18">The log states a completion date. Let's find the inspection findings.</text>
+  <text x="50" y="399" fill="#667" font-family="Arial,sans-serif" font-size="14">Synthetic example · source text and interpretation remain separate</text>
+</svg>

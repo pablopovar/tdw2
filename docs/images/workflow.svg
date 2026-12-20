@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 310" role="img" aria-labelledby="title desc">
+  <title id="title">TDW investigation workflow</title>
+  <desc id="desc">A question leads to a bounded Search Authority request, visible source passages, specialist discussion, and human review. Each new question can begin another retrieval step.</desc>
+  <rect width="1100" height="310" rx="18" fill="#e5e5d4"/>
+  <text x="32" y="46" fill="#151515" font-family="Arial,sans-serif" font-size="27" font-weight="bold">From a question to a source-backed result</text>
+  <g font-family="Arial,sans-serif" font-size="18" text-anchor="middle">
+    <rect x="30" y="92" width="180" height="105" rx="12" fill="#fff" stroke="#b73446" stroke-width="4"/>
+    <text x="120" y="135" fill="#222" font-weight="bold">Human question</text>
+    <text x="120" y="164" fill="#555">What happened?</text>
+    <rect x="245" y="92" width="180" height="105" rx="12" fill="#fff" stroke="#e8a31b" stroke-width="4"/>
+    <text x="335" y="135" fill="#222" font-weight="bold">SA request</text>
+    <text x="335" y="164" fill="#555">Literal search</text>
+    <rect x="460" y="92" width="180" height="105" rx="12" fill="#fff" stroke="#e8a31b" stroke-width="4"/>
+    <text x="550" y="135" fill="#222" font-weight="bold">Source passages</text>
+    <text x="550" y="164" fill="#555">Exact text + links</text>
+    <rect x="675" y="92" width="180" height="105" rx="12" fill="#fff" stroke="#596575" stroke-width="4"/>
+    <text x="765" y="135" fill="#222" font-weight="bold">Specialist</text>
+    <text x="765" y="164" fill="#555">Discuss + refine</text>
+    <rect x="890" y="92" width="180" height="105" rx="12" fill="#fff" stroke="#b73446" stroke-width="4"/>
+    <text x="980" y="135" fill="#222" font-weight="bold">Human review</text>
+    <text x="980" y="164" fill="#555">Assess support</text>
+  </g>
+  <g fill="#555"><path d="M220 133l16 12-16 12z"/><path d="M435 133l16 12-16 12z"/><path d="M650 133l16 12-16 12z"/><path d="M865 133l16 12-16 12z"/></g>
+  <text x="32" y="251" fill="#333" font-family="Arial,sans-serif" font-size="18">Repeat with a more focused request whenever the visible evidence raises another question.</text>
+</svg>

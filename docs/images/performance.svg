@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 330" role="img" aria-labelledby="title desc">
+  <title id="title">Count-occurrences performance experiment</title>
+  <desc id="desc">Search Authority scanned 138,168 page files, found matches in 4,343 files, and counted 13,029 occurrences in 0.785 seconds. The test set contained 100 copies of each of 1,368 original pages.</desc>
+  <rect width="1100" height="330" rx="18" fill="#1e2329"/>
+  <text x="32" y="49" fill="#fff" font-family="Arial,sans-serif" font-size="27" font-weight="bold">Search Authority · count-occurrences</text>
+  <text x="32" y="91" fill="#aab4be" font-family="monospace" font-size="18">Case-insensitive literal search · term “pressure”</text>
+  <g font-family="Arial,sans-serif">
+    <text x="32" y="157" fill="#f4bd42" font-size="42" font-weight="bold">138,168</text>
+    <text x="32" y="185" fill="#d8dee4" font-size="18">page files searched</text>
+    <text x="322" y="157" fill="#f4bd42" font-size="42" font-weight="bold">4,343</text>
+    <text x="322" y="185" fill="#d8dee4" font-size="18">files with matches</text>
+    <text x="582" y="157" fill="#f4bd42" font-size="42" font-weight="bold">13,029</text>
+    <text x="582" y="185" fill="#d8dee4" font-size="18">total occurrences</text>
+    <text x="855" y="157" fill="#f4bd42" font-size="42" font-weight="bold">0.785s</text>
+    <text x="855" y="185" fill="#d8dee4" font-size="18">action time</text>
+    <line x1="32" y1="220" x2="1068" y2="220" stroke="#5b646d"/>
+    <text x="32" y="260" fill="#fff" font-size="17">Measured on already extracted text · 1,368 originals + 100 copies of each</text>
+    <text x="32" y="290" fill="#aab4be" font-size="16">Full shell command time was 0.806s. Copies increase scale without adding unique evidence.</text>
+  </g>
+</svg>

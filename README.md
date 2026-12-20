@@ -1,6 +1,22 @@
 # The Determined Workbench
 
-TDW is a local, source-grounded review environment for evidence-heavy work. The shared feed keeps Search Authority (SA) retrieval, model analysis, source material, and human judgment visibly separate. SA alone owns the case dataset: intake, processing, indexing, storage, retrieval, and read-only exposure. It reports the requested result to the team feed and does not interpret it.
+The Determined Workbench (TDW) helps people investigate large collections of documents with AI specialists while keeping the retrieved evidence visible. Ask a question in the shared conversation, inspect the exact source passages returned by Search Authority (SA), and work with the specialists to decide what to examine next. The human makes the final judgment.
+
+SA performs deterministic, literal retrieval. It owns document intake, processing, indexing, and retrieval, and posts its results to the conversation without rewriting or interpreting the source text. AI specialists can discuss those results and request more retrieval within their configured roles. Their interpretations appear separately from the source material.
+
+![Illustrative conversation showing a source excerpt beside a specialist's interpretation](docs/images/feed-example.svg)
+
+*Illustrative example using invented material. The SA result stays visible alongside the specialist's interpretation.*
+
+## How an investigation progresses
+
+Start with a question, retrieve a bounded set of candidates, inspect relevant passages, and use what they reveal to choose the next request. A source-backed timeline or summary is built from those visible results. TDW supports multiple specialists in the same conversation, including Detective, Auditor, and Evidence Synthesist.
+
+![Question, Search Authority retrieval, source inspection, and human review](docs/images/workflow.svg)
+
+SA actions can also run directly from the command line. In a local performance experiment, `count-occurrences` searched 138,168 extracted page files for the literal term `pressure` in 0.785 seconds of action time. The files comprised 1,368 original pages plus 100 copies of each page. The matching-page and occurrence counts scaled by the expected factor of 101. This measures search on already extracted text, including duplicate content.
+
+![Measured count-occurrences result for an expanded corpus](docs/images/performance.svg)
 
 ## Run with Docker Compose
 
